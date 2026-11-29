@@ -477,9 +477,13 @@ pub fn gather(action: &str, file: &Path) -> Option<Vec<PathBuf>> {
     gather_in(&std::env::temp_dir().join("voidflare-menu"), action, file, Duration::from_millis(1000))
 }
 
+/// Numbers the hand-overs of this process: two of them at the same instant must not share a file name (the clock
+/// alone does not tell them apart, least of all on macOS, where it counts in microseconds).
+static HANDOVERS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 pub fn gather_in(base: &Path, action: &str, file: &Path, quiet: Duration) -> Option<Vec<PathBuf>> {
     let inbox = base.join(short_hash(action));
-    let me = format!("{}-{}", std::process::id(), SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0));
+    let me = format!("{}-{}-{}", std::process::id(), HANDOVERS.fetch_add(1, std::sync::atomic::Ordering::Relaxed), SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0));
     for _ in 0..50 {
         let _ = fs::create_dir_all(&inbox);
         let lock = inbox.join("lock");
@@ -610,6 +614,33 @@ mod tests {
         let right_click: Vec<String> = entries("dwg", &examples(), &texts(), &name).into_iter().map(|e| e.label).collect();
         assert_eq!(dwg, right_click);
         assert!(back.entries_for(&[PathBuf::from("a.zip")]).is_empty());
+    }
+
+    #[test]
+    fn files_handed_over_at_the_same_instant_are_all_kept() {
+        for round in 0..10 {
+            let base = std::env::temp_dir().join(format!("vf_gather_burst_{}_{round}", std::process::id()));
+            let _ = fs::remove_dir_all(&base);
+            let hand = |base: PathBuf, i: usize| gather_in(&base, "route:pdf", Path::new(&format!("f{i}")), Duration::from_millis(500));
+            let leader_base = base.clone();
+            let leader = std::thread::spawn(move || hand(leader_base, 0));
+            while !base.join(short_hash("route:pdf")).join("lock").exists() {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            let barrier = std::sync::Arc::new(std::sync::Barrier::new(12));
+            let followers: Vec<_> = (1..=12)
+                .map(|i| {
+                    let (base, barrier) = (base.clone(), barrier.clone());
+                    std::thread::spawn(move || {
+                        barrier.wait();
+                        hand(base, i)
+                    })
+                })
+                .collect();
+            assert!(followers.into_iter().all(|h| h.join().unwrap().is_none()), "only the first leads");
+            assert_eq!(leader.join().unwrap().map(|files| files.len()), Some(13), "round {round}");
+            let _ = fs::remove_dir_all(&base);
+        }
     }
 
     #[test]

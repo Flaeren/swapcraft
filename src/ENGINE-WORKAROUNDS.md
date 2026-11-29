@@ -34,6 +34,30 @@ Heading format: `## <Engine>: <what we fix>` (the script reads it).
 - **Check:** convert a 16-bit WAV to WAV with the bare engine and read the bit depth back; look at the release notes for
   MP3/M4A output.
 
+## WordCraft: SVG pictures are dropped without a word
+- **The gap:** an `<img>` holding an SVG is left blank and the conversion still succeeds (0.18.1). PhotoCraft does
+  draw SVG, but only as pixels, and without the book's own fonts: not a document.
+- **Our fix:** for a PDF, VectorCraft draws each EPUB page that is an SVG and `pdfmerge::put_drawings` puts it where
+  WordCraft left a stand-in page (`vf-core/src/drawing.rs`, `ebook::with_drawings`). For Word and the other targets,
+  and when VectorCraft is missing or fails, `epub.rs` (`svg_page`) reads the words and pictures.
+- **Check:** convert an HTML page with an SVG `data:` image with the bare engine; if the drawing is in the PDF as text
+  and shapes, hand it the pages as they are and drop `drawing.rs`, the stand-ins and VectorCraft from the app.
+
+## VectorCraft: `@font-face` in an SVG is not read
+- **The gap:** a drawing that names a font by the style sheet's name is written in a fallback font (0.24.1).
+- **Our fix:** `drawing.rs` (`render`, `renamed_fonts`) hands the book's font files over through the `fontsFolder`
+  setting and asks for each by the font's own family, slant and weight.
+- **Check:** draw a page of the IDPF sample `sous-le-vent_svg-in-spine` with the bare engine: no "fonts that aren't
+  available" warning means the renaming can go.
+
+## WordCraft: `display:block` on text and `list-style:none` are ignored
+- **The gap:** a `span` the style puts on its own line stays on the line before it (a subtitle after its title), and
+  every list is numbered or bulleted, whatever the style says (0.18.1 and 0.19.1).
+- **Our fix:** `vf-core/src/css.rs` reads the book's rules for these two, `markup.rs` (`Lines`, `is_unnumbered`) writes a
+  `<br/>` or turns the list into plain blocks. EPUB only.
+- **Check:** convert an HTML page with `.s{display:block}` on a `span` inside an `h1` and `ol{list-style-type:none}` with
+  the bare engine and read the text back: two lines for the heading and no "1." means both gaps are closed.
+
 ## WordCraft: documents embedded in a Word file come out as their icon
 - **The gap:** the engine draws an OLE object as its icon and drops the document inside (reported as storytold/wordcraft#5393).
 - **Our fix:** `vf-core/src/embedded.rs` reads `word/embeddings/` and appends the embedded documents to the PDF.

@@ -64,6 +64,7 @@ jobs:
           VOIDFLARE_DECKCRAFT: ${{ github.workspace }}/src/engines/deckcraft/deckcraft-cli.exe
           VOIDFLARE_PDFCRAFT: ${{ github.workspace }}/src/engines/pdfcraft/pdfcraft-cli.exe
           VOIDFLARE_CADCRAFT: ${{ github.workspace }}/src/engines/cadcraft/cadcraft-cli.exe
+          VOIDFLARE_VECTORCRAFT: ${{ github.workspace }}/src/engines/vectorcraft/vectorcraft-cli.exe
         run: cargo test --release --workspace
 
       - name: Build the hub and the apps
@@ -137,7 +138,7 @@ jobs:
         working-directory: src
         run: |
           e="$PWD/engines"
-          export VOIDFLARE_WORDCRAFT=$e/wordcraft/wordcraft-cli VOIDFLARE_GRIDCRAFT=$e/gridcraft/gridcraft-cli             VOIDFLARE_DECKCRAFT=$e/deckcraft/deckcraft-cli VOIDFLARE_PDFCRAFT=$e/pdfcraft/pdfcraft-cli             VOIDFLARE_CADCRAFT=$e/cadcraft/cadcraft-cli
+          export VOIDFLARE_WORDCRAFT=$e/wordcraft/wordcraft-cli VOIDFLARE_GRIDCRAFT=$e/gridcraft/gridcraft-cli             VOIDFLARE_DECKCRAFT=$e/deckcraft/deckcraft-cli VOIDFLARE_PDFCRAFT=$e/pdfcraft/pdfcraft-cli             VOIDFLARE_CADCRAFT=$e/cadcraft/cadcraft-cli VOIDFLARE_VECTORCRAFT=$e/vectorcraft/vectorcraft-cli
           cargo test --release --workspace
 
       - name: Build the hub and the apps
@@ -209,7 +210,7 @@ jobs:
           e="$PWD/engines"
           export VOIDFLARE_WORDCRAFT=$e/wordcraft/wordcraft-cli VOIDFLARE_GRIDCRAFT=$e/gridcraft/gridcraft-cli \
             VOIDFLARE_DECKCRAFT=$e/deckcraft/deckcraft-cli VOIDFLARE_PDFCRAFT=$e/pdfcraft/pdfcraft-cli \
-            VOIDFLARE_CADCRAFT=$e/cadcraft/cadcraft-cli
+            VOIDFLARE_CADCRAFT=$e/cadcraft/cadcraft-cli VOIDFLARE_VECTORCRAFT=$e/vectorcraft/vectorcraft-cli
           cargo test --release --workspace
 
       - name: Build the hub and the apps

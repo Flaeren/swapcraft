@@ -42,7 +42,7 @@
 
 **SwapCraft** (by voidflare) takes a file and offers the formats it can become. Your files never leave your PC, there is no account, and you need no Microsoft Office. It is a small hub plus ten apps, and you install only the ones you use: each app is a separate download, and it either comes with its own conversion engine or, if your PC already has a version of ArtCraft that we have tested, uses that one instead of downloading a second copy. It also works from where you already are: the right-click menu on a file, a right-button drag onto a folder, a drop bar on the screen edge (several files can become one PDF), the command line, and AI assistants through MCP.
 
-SwapCraft is built the way the [ArtCraft](https://getartcraft.com) apps are: in Rust, with the same egui interface the Craft launchers use, and on top of the suite's own command-line engines (WordCraft, GridCraft, DeckCraft, PdfCraft, CADCraft, PhotoCraft, SoundCraft, FilmCraft and MailCraft), which do the converting.
+SwapCraft is built the way the [ArtCraft](https://getartcraft.com) apps are: in Rust, with the same egui interface the Craft launchers use, and on top of the suite's own command-line engines (WordCraft, GridCraft, DeckCraft, PdfCraft, CADCraft, PhotoCraft, SoundCraft, FilmCraft, MailCraft and VectorCraft), which do the converting.
 
 <p align="center">
   <img src="docs/img/right-drag.gif" alt="Two clips in a loop. First: dragging three Word files with the right mouse button onto a folder in File Explorer, choosing Convert here with SwapCraft, then PDF. Then: the drop bar, where files dragged to the screen edge are converted by letting go on a format" width="720">
@@ -54,7 +54,7 @@ SwapCraft is built the way the [ArtCraft](https://getartcraft.com) apps are: in 
   <img src="docs/img/recipes.png" alt="The SwapCraft hub on the Recipes tab: a three-step recipe that converts, merges and shrinks" width="720">
 </p>
 
-> **Status:** early (v0.9.1). The programs are not code-signed yet, so Windows SmartScreen may warn on first run (see Quick start).
+> **Status:** early (v0.9.2). The programs are not code-signed yet, so Windows SmartScreen may warn on first run (see Quick start).
 
 ## Principles
 
@@ -94,7 +94,7 @@ SwapCraft's conversions are done by command-line engines of the **[ArtCraft](htt
 | Image Converter | PhotoCraft | MIT **or** Apache-2.0 |
 | Audio Converter | SoundCraft; MP3 and M4A by the FilmCraft of Video Converter | MIT **or** Apache-2.0 |
 | Video Converter | FilmCraft | MIT **or** Apache-2.0 |
-| E-book Converter | WordCraft for PDF and Word; reading EPUB and Kindle books and writing EPUB is SwapCraft's own code | MIT **or** Apache-2.0 |
+| E-book Converter | WordCraft for PDF and Word; VectorCraft for EPUB pages that are SVG drawings; reading EPUB and Kindle books and writing EPUB is SwapCraft's own code | MIT **or** Apache-2.0 |
 | Mail Converter | WordCraft for PDF; MailCraft to open Outlook PST files; reading messages and mailboxes is SwapCraft's own code | MIT **or** Apache-2.0 |
 
 - The release package keeps each engine's `LICENSE-MIT`, `LICENSE-APACHE`, `NOTICE` and `ATTRIBUTION` files next to it. They list the further components, fonts and models each engine bundles.

@@ -24,7 +24,7 @@ $version = (Select-String -Path (Join-Path $src "Cargo.toml") -Pattern '^version
 # CHANGELOG must have a section for it. (In 0.2.0 the hub's Cargo.toml was left at 0.1.0: it shipped saying "v0.1.0" and
 # would have offered its own version as an update forever.) A release is refused when any of them disagrees.
 $mismatch = @()
-Get-ChildItem $portable -Recurse -Filter *.exe | Where-Object { $_.Name -notlike "*.old.exe" -and $_.DirectoryName -notmatch '\\(wordcraft|gridcraft|deckcraft|pdfcraft|cadcraft|photocraft|soundcraft|filmcraft|mailcraft)(\\|$)' } | ForEach-Object {
+Get-ChildItem $portable -Recurse -Filter *.exe | Where-Object { $_.Name -notlike "*.old.exe" -and $_.DirectoryName -notmatch '\\(wordcraft|gridcraft|deckcraft|pdfcraft|cadcraft|photocraft|soundcraft|filmcraft|mailcraft|vectorcraft)(\\|$)' } | ForEach-Object {
     if ($_.VersionInfo.ProductVersion -ne $version) { $mismatch += "$($_.FullName.Substring($portable.Length + 1)) says '$($_.VersionInfo.ProductVersion)'" }
 }
 if ($mismatch) { throw "Version $version (src\Cargo.toml) but: " + ($mismatch -join "; ") + ". Run build-apps.ps1 again; if it persists a Cargo.toml has its own version instead of version.workspace = true." }

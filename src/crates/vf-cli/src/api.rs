@@ -47,7 +47,7 @@ pub fn convert(input: &Path, to: &str, out_dir: Option<&Path>) -> Result<Value, 
 
 /// Which engines voidflare found on this PC, with their versions.
 pub fn engines() -> Value {
-    let all: [&Engine; 9] = [
+    let all: [&Engine; 10] = [
         &engine::WORDCRAFT,
         &engine::GRIDCRAFT,
         &engine::DECKCRAFT,
@@ -57,6 +57,7 @@ pub fn engines() -> Value {
         &engine::FILMCRAFT,
         &engine::CADCRAFT,
         &engine::MAILCRAFT,
+        &engine::VECTORCRAFT,
     ];
     let list: Vec<Value> = all
         .into_iter()

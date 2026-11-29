@@ -3,6 +3,8 @@
 
 pub mod audio;
 pub mod dwg;
+pub mod css;
+pub mod drawing;
 pub mod ebook;
 pub mod embedded;
 pub mod engine;

@@ -27,6 +27,8 @@ pub struct Book {
     pub images: Vec<Image>,
     /// The book's own style sheets, made safe to put in a page (see [`safe_css`]).
     pub css: String,
+    /// The fonts the book's drawn pages ask for.
+    pub fonts: Vec<crate::drawing::BookFont>,
 }
 
 #[derive(Clone, Debug)]
@@ -34,6 +36,8 @@ pub struct Chapter {
     pub title: String,
     /// Well-formed XHTML for the inside of `<body>`.
     pub body: String,
+    /// The page as the drawing it is (self-contained SVG), when the book's page is one; `body` then holds its words.
+    pub drawing: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -302,13 +306,16 @@ pub fn read_epub(bytes: &[u8]) -> Result<Book, String> {
     }
     let mut images = Images::default();
     // the pages in reading order, read first: a link can point at a page further on
-    let mut pages: Vec<(String, Vec<Tok>)> = Vec::new();
+    let mut pages: Vec<(String, Vec<Tok>, bool)> = Vec::new();
     // the style the pages ask for, in the order they ask: a package can carry themes no page uses
     let mut sheets: Vec<String> = Vec::new();
     let mut linked_sheets: Vec<String> = Vec::new();
+    // (name the sheet gives it, file) of the fonts drawn pages may ask for
+    let mut faces: Vec<(String, String)> = Vec::new();
     for id in spine {
         let Some((href, media)) = manifest.get(&id) else { continue };
-        if !(media.contains("html") || media.is_empty()) {
+        let drawing = media == "image/svg+xml";
+        if !(drawing || media.contains("html") || media.is_empty()) {
             continue;
         }
         let Some(path) = resolve(&opf_dir, href) else { continue };
@@ -316,7 +323,7 @@ pub fn read_epub(bytes: &[u8]) -> Result<Book, String> {
         let text = String::from_utf8_lossy(&raw);
         let toks = tokenize(&text);
         let dir = path.rsplit_once('/').map(|(d, _)| format!("{d}/")).unwrap_or_default();
-        for t in &toks {
+        for t in toks.iter().filter(|_| !drawing) {
             let Tok::Start { name, attrs, .. } = t else { continue };
             if name == "link"
                 && attr(attrs, "rel").is_some_and(|r| r.eq_ignore_ascii_case("stylesheet"))
@@ -330,37 +337,56 @@ pub fn read_epub(bytes: &[u8]) -> Result<Book, String> {
                 linked_sheets.push(sheet);
             }
         }
-        for css in inline_styles(&text) {
+        if drawing {
+            // a drawing names its sheet in an instruction, not in a `link`
+            for named in text.split("<?xml-stylesheet").skip(1).filter_map(|p| p.split("?>").next()) {
+                let Some(sheet) = named.split("href=\"").nth(1).and_then(|h| h.split('"').next()).and_then(|h| resolve(&dir, h)) else { continue };
+                if let Some(data) = read(&sheet) {
+                    faces_of(&String::from_utf8_lossy(&data), &sheet, &mut faces);
+                }
+            }
+            for css in inline_styles(&text) {
+                faces_of(css, &path, &mut faces);
+            }
+        }
+        for css in inline_styles(if drawing { "" } else { &text }) {
             if !sheets.iter().any(|s| s == css) {
                 sheets.push(css.to_owned());
             }
         }
-        pages.push((path, toks));
+        pages.push((path, toks, drawing));
     }
     let links = Links::of(&pages);
-    for (path, toks) in pages {
+    let sheet = crate::css::Sheet::parse(&safe_css(&sheets.join("\n")));
+    for (path, toks, drawing) in pages {
         let dir = path.rsplit_once('/').map(|(d, _)| format!("{d}/")).unwrap_or_default();
         let linked = markup::Linked {
             href: &|href| links.href(&path, href),
             anchor: &|id| links.anchor(&path, id),
+            sheet: &sheet,
         };
-        let mut body = markup::to_linked_xhtml(
-            &toks,
-            &mut |src| {
-                let p = resolve(&dir, src)?;
-                let data = read(&p)?;
-                images.add(&p, data)
-            },
-            &linked,
-        );
-        if body.trim().is_empty() {
+        let mut picture = |src: &str| {
+            let p = resolve(&dir, src)?;
+            let data = read(&p)?;
+            images.add(&p, data)
+        };
+        let mut body = if drawing { svg_page(&toks, &mut picture) } else { markup::to_linked_xhtml(&toks, &mut picture, &linked) };
+        let vector = drawing.then(|| {
+            let svg = String::from_utf8_lossy(&read(&path).unwrap_or_default()).into_owned();
+            crate::drawing::self_contained(&svg, &mut |href| {
+                let data = read(&resolve(&dir, href)?)?;
+                sniff_mime(&data).map(|(mime, _)| (mime, data))
+            })
+        });
+        // a page of shapes alone has no words and no pictures, and is still a page
+        if body.trim().is_empty() && vector.is_none() {
             continue;
         }
         if let Some(key) = links.anchor(&path, "") {
             body.insert_str(0, &format!("<a name=\"{key}\"></a>"));
         }
         let title = chapter_title(&toks).unwrap_or_else(|| format!("Chapter {}", book.chapters.len() + 1));
-        book.chapters.push(Chapter { title, body });
+        book.chapters.push(Chapter { title, body, drawing: vector });
     }
     book.css = safe_css(&sheets.join("\n"));
     if book.title.is_empty() {
@@ -378,7 +404,92 @@ pub fn read_epub(bytes: &[u8]) -> Result<Book, String> {
         put_cover_first(&mut book.chapters, &name);
     }
     book.images = images.list;
+    for (css_name, file) in faces {
+        // a scrambled (obfuscated) font does not parse as one later, and is simply not used
+        if let Some(data) = read(&file) {
+            book.fonts.push(crate::drawing::BookFont { css_name, data });
+        }
+    }
     Ok(book)
+}
+
+fn faces_of(css: &str, sheet: &str, faces: &mut Vec<(String, String)>) {
+    let dir = sheet.rsplit_once('/').map(|(d, _)| format!("{d}/")).unwrap_or_default();
+    for (name, file) in crate::drawing::font_faces(css) {
+        if let Some(file) = resolve(&dir, &file)
+            && !faces.iter().any(|(n, _)| *n == name)
+        {
+            faces.push((name, file));
+        }
+    }
+}
+
+/// A page of the reading order that is a drawing (SVG) and not XHTML: its words and its pictures, in the order they
+/// are written. The engine cannot draw SVG, and a photograph of the page would be no document, so the words stay
+/// words and the exact placing is lost. Fragments on one baseline are one line (a word can be cut in two of them,
+/// so nothing is put between); lines further apart than usual start a new paragraph. Shapes are left out.
+fn svg_page(toks: &[Tok], picture: &mut dyn FnMut(&str) -> Option<String>) -> String {
+    let number = |attrs: &[(String, String)], name: &str| attr(attrs, name)?.split([',', ' ']).next()?.parse::<f32>().ok();
+    let mut out = String::new();
+    // the lines of the text block being read, each with its height
+    let mut lines: Vec<(f32, String)> = Vec::new();
+    let (mut in_text, mut y) = (false, 0.0f32);
+    let end_block = |lines: &mut Vec<(f32, String)>, out: &mut String| {
+        lines.retain(|(_, l)| !l.trim().is_empty());
+        let gaps: Vec<f32> = lines.windows(2).map(|w| w[1].0 - w[0].0).filter(|g| *g > 0.0).collect();
+        let usual = gaps.iter().copied().fold(f32::MAX, f32::min);
+        let mut last: Option<f32> = None;
+        for (at, line) in lines.drain(..) {
+            match last {
+                Some(before) if at > before && at - before <= usual * 1.6 => out.push_str("<br/>"),
+                Some(_) => out.push_str("</p><p>"),
+                None => out.push_str("<p>"),
+            }
+            out.push_str(&markup::escape_text(line.trim()));
+            last = Some(at);
+        }
+        if last.is_some() {
+            out.push_str("</p>");
+        }
+    };
+    for t in toks {
+        match t {
+            Tok::Start { name, attrs, selfclose } => match name.strip_prefix("svg:").unwrap_or(name) {
+                "text" if !selfclose => {
+                    in_text = true;
+                    y = number(attrs, "y").unwrap_or(0.0);
+                    lines.push((y, String::new()));
+                }
+                "tspan" if in_text => {
+                    if let Some(at) = number(attrs, "y")
+                        && (at - y).abs() > 0.5
+                    {
+                        y = at;
+                        lines.push((y, String::new()));
+                    }
+                }
+                "image" => {
+                    if let Some(new) = attr(attrs, "xlink:href").or_else(|| attr(attrs, "href")).and_then(&mut *picture) {
+                        out.push_str(&format!("<img src=\"{}\" alt=\"\"/>", markup::escape_attr(&new)));
+                    }
+                }
+                _ => {}
+            },
+            Tok::End(name) if name.strip_prefix("svg:").unwrap_or(name) == "text" => {
+                in_text = false;
+                end_block(&mut lines, &mut out);
+            }
+            // the white space between two fragments is the file's indentation, not the page's
+            Tok::Text(s) if in_text && !(s.contains('\n') && s.trim().is_empty()) => {
+                if let Some((_, line)) = lines.last_mut() {
+                    line.push_str(&s.replace(['\n', '\r', '\t'], " "));
+                }
+            }
+            _ => {}
+        }
+    }
+    end_block(&mut lines, &mut out);
+    out
 }
 
 /// The places the book's links lead to, each under a short name: (page, id), the id empty for the page itself.
@@ -402,10 +513,10 @@ fn link_target(from: &str, href: &str) -> Option<(String, String)> {
 }
 
 impl Links {
-    fn of(pages: &[(String, Vec<Tok>)]) -> Links {
+    fn of(pages: &[(String, Vec<Tok>, bool)]) -> Links {
         // what exists: every page, and every id in it
         let mut there: Vec<(&str, &str)> = Vec::new();
-        for (path, toks) in pages {
+        for (path, toks, _) in pages {
             there.push((path, ""));
             there.extend(toks.iter().filter_map(|t| match t {
                 Tok::Start { attrs, .. } => attr(attrs, "id").map(|id| (path.as_str(), id)),
@@ -413,7 +524,7 @@ impl Links {
             }));
         }
         let mut keys = HashMap::new();
-        for (path, toks) in pages {
+        for (path, toks, _) in pages {
             for t in toks {
                 let Tok::Start { name, attrs, .. } = t else { continue };
                 if name != "a" {
@@ -495,8 +606,13 @@ fn put_cover_first(chapters: &mut Vec<Chapter>, image: &str) {
             chapters.insert(0, cover);
         }
         Some(_) => {}
-        None => chapters.insert(0, Chapter { title: "Cover".into(), body: format!("<img {source} alt=\"\"/>") }),
+        None => chapters.insert(0, Chapter { title: "Cover".into(), body: format!("<img {source} alt=\"\"/>"), drawing: None }),
     }
+}
+
+/// The address that marks the page where drawing `n` goes. `.invalid` never resolves.
+pub fn placeholder(n: usize) -> String {
+    format!("https://swapcraft.invalid/drawing/{n}")
 }
 
 // ---------------------------------------------------------------- other sources
@@ -512,7 +628,7 @@ pub fn from_text_lines(text: &str, title: &str) -> Book {
         .filter(|p| !p.trim().is_empty())
         .map(|p| format!("<p>{}</p>", p.lines().map(|l| markup::escape_text(l.trim_end())).collect::<Vec<_>>().join("<br/>")))
         .collect();
-    Book { title: title.to_owned(), language: "en".into(), chapters: vec![Chapter { title: title.to_owned(), body }], ..Book::default() }
+    Book { title: title.to_owned(), language: "en".into(), chapters: vec![Chapter { title: title.to_owned(), body, drawing: None }], ..Book::default() }
 }
 
 pub fn from_text(text: &str, title: &str) -> Book {
@@ -523,7 +639,7 @@ pub fn from_text(text: &str, title: &str) -> Book {
         .filter(|p| !p.is_empty())
         .map(|p| format!("<p>{}</p>", markup::escape_text(&p)))
         .collect();
-    Book { title: title.to_owned(), language: "en".into(), chapters: vec![Chapter { title: title.to_owned(), body }], ..Book::default() }
+    Book { title: title.to_owned(), language: "en".into(), chapters: vec![Chapter { title: title.to_owned(), body, drawing: None }], ..Book::default() }
 }
 
 /// A book from an HTML page. Images given as `data:` addresses or as files next to the page are packed into
@@ -565,10 +681,10 @@ pub fn from_html(html: &str, base: Option<&Path>, fallback_title: &str) -> Book 
             continue;
         }
         let title = chapter_title(part).unwrap_or_else(|| format!("Chapter {}", chapters.len() + 1));
-        chapters.push(Chapter { title, body });
+        chapters.push(Chapter { title, body, drawing: None });
     }
     if chapters.is_empty() {
-        chapters.push(Chapter { title: title.clone(), body: "<p></p>".into() });
+        chapters.push(Chapter { title: title.clone(), body: "<p></p>".into(), drawing: None });
     }
     Book { title, language: "en".into(), chapters, images: images.list, ..Book::default() }
 }
@@ -601,13 +717,29 @@ impl Book {
         self.html(false)
     }
 
+    /// The book with each drawn page left as an almost empty page carrying a link to [`placeholder`] of its number,
+    /// for the PDF whose drawings are put in afterwards. Returns it with the drawings in that order.
+    pub fn with_placeholders(&self) -> (Book, Vec<&str>) {
+        let mut book = self.clone();
+        let mut drawings = Vec::new();
+        for (c, original) in book.chapters.iter_mut().zip(&self.chapters) {
+            if let Some(svg) = &original.drawing {
+                c.body = format!("<p><a href=\"{}\">.</a></p>", placeholder(drawings.len()));
+                drawings.push(svg.as_str());
+            }
+        }
+        (book, drawings)
+    }
+
     fn html(&self, title_page: bool) -> String {
         let mut body = String::new();
         // a book that opens with its own title page does not need the title said twice
         let opening: String = self.chapters.first().map(|c| markup::to_text(&tokenize(&c.body))).unwrap_or_default().chars().take(200).collect();
         // nor does one that opens with its cover
         let covered = self.chapters.first().is_some_and(|c| is_picture_only(&c.body));
-        if title_page && !covered && !opening.to_lowercase().contains(&self.title.to_lowercase()) {
+        // or with a drawn page, which is the book's own first page
+        let drawn = self.chapters.first().is_some_and(|c| c.drawing.is_some());
+        if title_page && !covered && !drawn && !opening.to_lowercase().contains(&self.title.to_lowercase()) {
             body.push_str(&format!("<h1 class=\"book-title\">{}</h1>", markup::escape_text(&self.title)));
             if !self.authors.is_empty() {
                 body.push_str(&format!("<p class=\"book-author\">{}</p>", markup::escape_text(&self.authors.join(", "))));
@@ -748,6 +880,78 @@ mod tests {
     fn a_list_in_the_text_stays_a_list() {
         let book = read_epub(&epub_with(&[("t", "<ol><li>first</li></ol>")], "", "")).unwrap();
         assert!(book.chapters[0].body.contains("<ol><li>first</li></ol>"), "{}", book.chapters[0].body);
+    }
+
+    #[test]
+    fn pages_that_are_svg_drawings_keep_their_text_and_pictures() {
+        let words = "<?xml version=\"1.0\"?><svg><title>Page 1</title><desc>NOTPRINTED</desc><style>.a{fill:#000}</style><g>\
+            <text transform=\"matrix(1 0 0 1 10 20)\">\n\t<tspan x=\"0,5\" y=\"0\">F\u{e9}roces, </tspan>\n\t<tspan x=\"40\" y=\"0\">av</tspan>\n\t<tspan x=\"50\" y=\"0\">ec A &amp; B</tspan>\
+            \n\t<tspan x=\"0\" y=\"12\">second line</tspan>\n\t<tspan x=\"0\" y=\"60\">after a gap</tspan></text></g></svg>";
+        let picture = "<svg><g><image xlink:href=\"c.png\"/></g></svg>";
+        let item = |id: &str| format!("<item id=\"{id}\" href=\"{id}.svg\" media-type=\"image/svg+xml\"/>");
+        let mut z = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        let options = zip::write::SimpleFileOptions::default();
+        let opf = format!("<package><manifest>{}{}</manifest><spine><itemref idref=\"w\"/><itemref idref=\"p\"/></spine></package>", item("w"), item("p"));
+        for (name, data) in [
+            ("META-INF/container.xml", "<container><rootfiles><rootfile full-path=\"p.opf\"/></rootfiles></container>".as_bytes()),
+            ("p.opf", opf.as_bytes()),
+            ("w.svg", words.as_bytes()),
+            ("p.svg", picture.as_bytes()),
+            ("c.png", b"\x89PNG\r\n\x1a\nnot-really-a-picture"),
+        ] {
+            z.start_file(name, options).unwrap();
+            z.write_all(data).unwrap();
+        }
+        let book = read_epub(&z.finish().unwrap().into_inner()).unwrap();
+        assert_eq!(book.chapters.len(), 2);
+        assert_eq!(book.chapters[0].body, "<p>F\u{e9}roces, avec A &amp; B<br/>second line</p><p>after a gap</p>");
+        assert!(book.chapters[1].body.starts_with("<img src=\"images/"), "{}", book.chapters[1].body);
+        assert!(!book.css.contains("fill"), "a drawing's style is not the book's");
+    }
+
+    fn one_page(css: &str, body: &str) -> String {
+        let page = format!("<style>{css}</style>{body}");
+        read_epub(&epub_with(&[("t", &page)], "", "")).unwrap().chapters[0].body.clone()
+    }
+
+    #[test]
+    fn text_the_book_puts_on_its_own_line_gets_a_line_break() {
+        let body = one_page(".sub{display:block}", "<h1>Native <span class=\"sub\">The Story</span> after</h1>");
+        assert!(body.contains("<h1>Native <span class=\"sub\"><br/>The Story</span><br/> after</h1>"), "{body}");
+        // nothing before it and nothing after it: no empty lines
+        let alone = one_page("span.sub{display:block}", "<p><span class=\"sub\">One</span></p><p><span class=\"sub\"></span>Two</p>");
+        assert!(!alone.contains("<br"), "{alone}");
+        // a later rule, a more exact one and the element's own style all win over the first
+        for css in [".sub{display:block} .sub{display:inline}", "h1 .sub{display:inline} .sub{display:block}"] {
+            let body = one_page(css, "<h1>a <span class=\"sub\">b</span></h1>");
+            assert!(!body.contains("<br"), "{css}: {body}");
+        }
+        let own = one_page(".sub{display:block}", "<p>a <span class=\"sub\" style=\"display: inline\">b</span></p>");
+        assert!(!own.contains("<br"), "{own}");
+        // rules for another medium, or ones we do not read, change nothing
+        for css in ["@media amzn-kf8 { .sub{display:block} }", ".sub:first-child{display:block}", "div .sub{display:block}"] {
+            let body = one_page(css, "<p>a <span class=\"sub\">b</span></p>");
+            assert!(!body.contains("<br"), "{css}: {body}");
+        }
+    }
+
+    #[test]
+    fn a_list_the_book_does_not_number_is_not_numbered() {
+        let list = "<div class=\"toc\"><ol class=\"c\"><li class=\"x\">first</li><li>second</li></ol></div>";
+        for css in ["ol{list-style-type:none}", ".toc ol{list-style:none}", "li{list-style-type: none !important}", "ol.c > li{list-style:none outside}"] {
+            let body = one_page(css, list);
+            assert!(!body.contains("<ol") && !body.contains("<li"), "{css}: {body}");
+            assert!(body.contains("first") && body.contains("second"), "{body}");
+        }
+        for css in ["ul{list-style:none}", ".other ol{list-style:none}", "ol{list-style:none} ol.c{list-style-type:decimal}", "ol{list-style:square}"] {
+            let body = one_page(css, list);
+            assert!(body.contains("<ol class=\"c\"><li"), "{css}: {body}");
+        }
+        // what the book says about `li` still holds once the entry is no longer one
+        let body = one_page("ol{list-style:none} li{text-align:center;color:red}", list);
+        assert!(body.contains("<div class=\"x\" style=\"text-align:center\">first</div>"), "{body}");
+        let own = one_page("", "<ul style=\"list-style: none\"><li>a</li></ul>");
+        assert!(!own.contains("<li"), "{own}");
     }
 
     #[test]

@@ -14,6 +14,8 @@ pub enum Tok {
     Text(String),
 }
 
+use crate::css::{Element, Sheet};
+
 /// Elements that never have content.
 pub fn is_void(name: &str) -> bool {
     matches!(name, "br" | "hr" | "img" | "meta" | "link" | "input" | "col" | "area" | "base" | "wbr" | "source" | "track" | "embed" | "param")
@@ -328,6 +330,8 @@ pub struct Linked<'a> {
     pub href: &'a dyn Fn(&str) -> Option<String>,
     /// The anchor to put where the element with this `id` starts, `None` when nothing links to it.
     pub anchor: &'a dyn Fn(&str) -> Option<String>,
+    /// The book's style, for the two things the engine does not read from it.
+    pub sheet: &'a Sheet,
 }
 
 /// Like [`to_xhtml`], keeping `class` and `style` and rewriting links and their targets.
@@ -345,7 +349,10 @@ fn clean(toks: &[Tok], rewrite_src: &mut dyn FnMut(&str) -> Option<String>, link
     let mut skipped: Option<(String, usize)> = None;
     // how many tags were open when the table of contents started
     let mut contents: Option<usize> = None;
-    for t in toks {
+    // every element open in the source with what a selector sees of it, `body` included
+    let mut path: Vec<Element> = Vec::new();
+    let mut lines = Lines::default();
+    for (at, t) in toks.iter().enumerate() {
         if let Some((gone, depth)) = &mut skipped {
             match t {
                 Tok::Start { name, selfclose: false, .. } if name == gone => *depth += 1,
@@ -356,6 +363,17 @@ fn clean(toks: &[Tok], rewrite_src: &mut dyn FnMut(&str) -> Option<String>, link
                 skipped = None;
             }
             continue;
+        }
+        // (the path the sheet is asked about: ancestors, then this element)
+        if let (Some(_), Tok::Start { name, attrs, selfclose }) = (linked, t) {
+            path.push(Element::new(name, attrs));
+            if *selfclose || is_void(name) {
+                path.pop();
+            }
+        } else if let (Some(_), Tok::End(name)) = (linked, t)
+            && let Some(i) = path.iter().rposition(|e| e.name == *name)
+        {
+            path.truncate(i);
         }
         match t {
             Tok::Start { name, attrs, selfclose } => {
@@ -389,7 +407,10 @@ fn clean(toks: &[Tok], rewrite_src: &mut dyn FnMut(&str) -> Option<String>, link
                     contents.get_or_insert(open.len());
                 }
                 let list = matches!(name.as_str(), "ol" | "ul");
-                let as_block = contents.is_some() && (list || name == "li");
+                // an entry follows its list: both stay, or both become blocks
+                let in_block_list = open.iter().rev().find(|(n, _)| matches!(n.as_str(), "ol" | "ul")).is_some_and(|(_, w)| *w == "div");
+                let unnumbered = list && !selfclose && linked.is_some_and(|l| is_unnumbered(l.sheet, &path, toks, at));
+                let as_block = (contents.is_some() && (list || name == "li")) || unnumbered || (name == "li" && in_block_list);
                 let written: &str = if as_block { "div" } else { name };
                 let mut tag = format!("<{written}");
                 let mut drop_tag = false;
@@ -422,6 +443,27 @@ fn clean(toks: &[Tok], rewrite_src: &mut dyn FnMut(&str) -> Option<String>, link
                 if drop_tag {
                     continue;
                 }
+                // rules written for `li` no longer reach it: what places and shapes the text goes with it
+                if as_block
+                    && name == "li"
+                    && let Some(l) = linked
+                {
+                    let mut here = path.clone();
+                    if *selfclose {
+                        here.push(Element::new(name, attrs));
+                    }
+                    let carried: String = CARRIED.iter().filter_map(|p| l.sheet.value(&here, &[p]).map(|v| format!("{p}:{v}"))).collect::<Vec<_>>().join(";");
+                    if !carried.is_empty() && !carried.contains(['\\', '"', '<']) && !carried.contains("url(") {
+                        match tag.find(" style=\"") {
+                            // the element's own style is already part of what was read
+                            Some(from) => {
+                                let end = tag[from + 8..].find('"').map_or(tag.len(), |i| from + 8 + i);
+                                tag.insert_str(end, &format!(";{carried}"));
+                            }
+                            None => tag.push_str(&format!(" style=\"{carried}\"")),
+                        }
+                    }
+                }
                 // each entry of an inner level is indented: the engine does not pass a margin on from the list around it
                 if as_block && name == "li" {
                     let level = open.iter().filter(|(n, w)| matches!(n.as_str(), "ol" | "ul") && *w == "div").count();
@@ -441,6 +483,18 @@ fn clean(toks: &[Tok], rewrite_src: &mut dyn FnMut(&str) -> Option<String>, link
                 // an anchor inside a paragraph, heading or cell; before anything it cannot sit in
                 let inside = matches!(written, "p" | "div" | "li" | "td" | "th" | "span" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6");
                 let closes = *selfclose || is_void(name);
+                if !INLINE.contains(&written) {
+                    match written {
+                        "img" => lines.content(&mut out),
+                        _ => lines.new_line(),
+                    }
+                } else if !closes
+                    && let Some(l) = linked
+                    && l.sheet.value(&path, &["display"]).as_deref() == Some("block")
+                {
+                    lines.wanted = true;
+                    lines.blocks.push(open.len());
+                }
                 if let Some(mark) = mark.as_ref().filter(|_| !inside || closes) {
                     out.push_str(mark);
                 }
@@ -465,6 +519,12 @@ fn clean(toks: &[Tok], rewrite_src: &mut dyn FnMut(&str) -> Option<String>, link
                     // close what was left open inside it, then it
                     while let Some((top, written)) = open.pop() {
                         out.push_str(&format!("</{written}>"));
+                        if !INLINE.contains(&written) {
+                            lines.new_line();
+                        } else if lines.blocks.last() == Some(&open.len()) {
+                            lines.blocks.pop();
+                            lines.wanted = true;
+                        }
                         if &top == name {
                             break;
                         }
@@ -474,7 +534,12 @@ fn clean(toks: &[Tok], rewrite_src: &mut dyn FnMut(&str) -> Option<String>, link
                     }
                 }
             }
-            Tok::Text(s) if hidden == 0 => out.push_str(&escape_text(s)),
+            Tok::Text(s) if hidden == 0 => {
+                if !s.trim().is_empty() {
+                    lines.content(&mut out);
+                }
+                out.push_str(&escape_text(s));
+            }
             Tok::Text(_) => {}
         }
     }
@@ -482,6 +547,55 @@ fn clean(toks: &[Tok], rewrite_src: &mut dyn FnMut(&str) -> Option<String>, link
         out.push_str(&format!("</{written}>"));
     }
     out
+}
+
+/// Elements that sit inside a line of text.
+const INLINE: &[&str] = &["span", "a", "em", "strong", "i", "b", "u", "small", "big", "cite", "dfn", "q"];
+
+/// What a list entry keeps from the book's rules when it stops being a `li`.
+const CARRIED: &[&str] = &["text-align", "text-indent", "margin-left", "font-size", "font-style", "font-weight"];
+
+/// Where the line breaks go for text the book puts on a line of its own: none at the start or end of a block, so
+/// no empty lines appear.
+#[derive(Default)]
+struct Lines {
+    /// How many tags were open outside each such element still open.
+    blocks: Vec<usize>,
+    /// The next text starts a new line.
+    wanted: bool,
+    /// Something is already on this line.
+    used: bool,
+}
+
+impl Lines {
+    fn content(&mut self, out: &mut String) {
+        if self.wanted && self.used {
+            out.push_str("<br/>");
+        }
+        self.wanted = false;
+        self.used = true;
+    }
+
+    fn new_line(&mut self) {
+        self.wanted = false;
+        self.used = false;
+    }
+}
+
+/// A list the book shows without numbers or bullets: it says so for the list or for its first entry.
+fn is_unnumbered(sheet: &Sheet, path: &[Element], toks: &[Tok], at: usize) -> bool {
+    let none = |path: &[Element]| sheet.value(path, &["list-style", "list-style-type"]).map(|v| v.split_whitespace().any(|w| w == "none"));
+    let first = toks[at + 1..].iter().find_map(|t| match t {
+        Tok::Start { name, attrs, .. } if name == "li" => Some(Element::new(name, attrs)),
+        _ => None,
+    });
+    let entry = first.and_then(|li| {
+        let mut path = path.to_vec();
+        path.push(li);
+        none(&path)
+    });
+    // the entry's own word wins over what it would take from the list
+    entry.or_else(|| none(path)).unwrap_or(false)
 }
 
 /// A `nav` a reading system never prints: the printed page numbers, the landmarks, or one marked hidden.

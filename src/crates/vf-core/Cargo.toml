@@ -16,6 +16,8 @@ sha2 = "0.11.1"
 zip = { version = "9.2.1", default-features = false, features = ["deflate"] }
 # Reads the OLE containers (`.bin`) that Word uses for embedded objects.
 cfb = "0.16.0"
+# Reads the real name of a font a book carries, so VectorCraft can be asked for it (MIT OR Apache-2.0).
+ttf-parser = "0.25.1"
 # Reads e-mail messages and mailboxes for the mail converter (Stalwart Labs, Apache-2.0 OR MIT).
 mail-parser = { version = "1.0.1", features = ["full_encoding"] }
 base64 = "0.22.1"

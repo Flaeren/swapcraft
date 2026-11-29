@@ -39,7 +39,7 @@ echo "swapcraft, swapcraft-cli, swapcraft-tray (Linux), swapcraft.png"
 declare -A engines=(
   [word-to-pdf]=wordcraft [excel-to-pdf]=gridcraft [slides-to-pdf]=deckcraft [pdf-tools]=pdfcraft
   [dwg-to-pdf]=cadcraft [image-converter]=photocraft [audio-converter]=soundcraft [video-converter]=filmcraft
-  [ebook-converter]=wordcraft [mail-converter]="wordcraft mailcraft"
+  [ebook-converter]="wordcraft vectorcraft" [mail-converter]="wordcraft mailcraft"
 )
 for dir in crates/app-*/; do
   id=$(basename "$dir"); id=${id#app-}

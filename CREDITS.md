@@ -20,7 +20,7 @@ Every conversion is done by a command-line engine from the [ArtCraft](https://ge
 | Image Converter | PhotoCraft |
 | Audio Converter | SoundCraft |
 | Video Converter | FilmCraft |
-| E-book Converter | WordCraft (PDF and Word); reading EPUB and Kindle books and writing EPUB is voidflare's own Rust code |
+| E-book Converter | WordCraft (PDF and Word) and VectorCraft (EPUB pages that are SVG drawings); reading EPUB and Kindle books and writing EPUB is voidflare's own Rust code |
 | Mail Converter | WordCraft (PDF) and MailCraft (Outlook PST files); reading messages and mailboxes is voidflare's own Rust code |
 
 - Versions in voidflare 0.3.2: WordCraft 0.12.0, GridCraft 0.13.0, DeckCraft 0.12.0, PdfCraft 0.15.0, CADCraft 0.14.0, PhotoCraft 0.19.0, SoundCraft 0.16.0, FilmCraft 0.16.0. They are pinned, with their SHA-256, in [`src/engines.json`](src/engines.json).

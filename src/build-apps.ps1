@@ -37,7 +37,7 @@ try {
     if (Test-Path $dll) { try { Remove-Item -LiteralPath $dll -Force -ErrorAction Stop } catch { Move-Item -LiteralPath $dll -Destination $oldDll -Force } }
     Copy-Item (Join-Path $src "target\release\voidflare_dragdrop.dll") $dll -Force
     Write-Host "voidflare_dragdrop.dll"
-    $engines = @{ "word-to-pdf" = "WordCraft"; "excel-to-pdf" = "GridCraft"; "slides-to-pdf" = "DeckCraft"; "pdf-tools" = "PdfCraft"; "dwg-to-pdf" = "CADCraft"; "image-converter" = "PhotoCraft"; "audio-converter" = "SoundCraft"; "video-converter" = "FilmCraft"; "ebook-converter" = "WordCraft"; "mail-converter" = @("WordCraft", "MailCraft") }
+    $engines = @{ "word-to-pdf" = "WordCraft"; "excel-to-pdf" = "GridCraft"; "slides-to-pdf" = "DeckCraft"; "pdf-tools" = "PdfCraft"; "dwg-to-pdf" = "CADCraft"; "image-converter" = "PhotoCraft"; "audio-converter" = "SoundCraft"; "video-converter" = "FilmCraft"; "ebook-converter" = @("WordCraft", "VectorCraft"); "mail-converter" = @("WordCraft", "MailCraft") }
     $ids = Get-ChildItem (Join-Path $src "crates") -Directory -Filter "app-*" | ForEach-Object { $_.Name.Substring(4) }
     foreach ($id in $ids) {
         $dest = Join-Path $out "apps\$id"
@@ -46,7 +46,8 @@ try {
         Write-Host "apps\$id\$id.exe"
         # Each app carries its own engine, so nobody needs ArtCraft installed: the engine's command-line
         # program, its models and notices, and the MIT/Apache licence texts (all four are "MIT OR Apache-2.0").
-        # Mail Converter carries two: WordCraft (its pack engine) and MailCraft (inside its app ZIP, for .pst files)
+        # Mail Converter carries two: WordCraft (its pack engine) and MailCraft (inside its app ZIP, for .pst files);
+        # the E-book Converter likewise carries VectorCraft (for pages that are SVG drawings)
         foreach ($engine in @($engines[$id])) {
             if (-not $engine) { continue }
             $lower = $engine.ToLower()

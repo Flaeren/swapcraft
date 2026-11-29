@@ -2,6 +2,20 @@
 
 All notable changes to SwapCraft (formerly voidflare) are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+## [0.9.2] - 2026-11-29
+
+### Changed
+
+- The E-book Converter now carries a second engine, VectorCraft, for those drawn pages: its download is much larger than before.
+
+### Fixed
+
+- EPUB books: a subtitle the book puts on its own line no longer ends up on the title's line, and lists the book shows without numbers (a contents page, usually) are no longer numbered.
+- EPUB books whose pages are SVG drawings convert instead of saying they have no readable text. In a PDF each of those pages is drawn as it is, with the book's own fonts, by VectorCraft; in Word, text and EPUB files their words and pictures are kept.
+- Right-click on several files: two of them handed over at the same instant can no longer overwrite each other.
+
 ## [0.9.1] - 2026-11-27
 
 ### Added

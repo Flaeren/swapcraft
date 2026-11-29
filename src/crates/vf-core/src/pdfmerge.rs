@@ -132,6 +132,55 @@ pub fn merge_with_bookmarks(parts: &[(String, &Path)], out: &Path) -> Result<(),
     Ok(())
 }
 
+/// The `https` address of a link on this page, if it has one.
+fn linked_address(doc: &Document, page: ObjectId) -> Option<String> {
+    let deref = |o: &Object| match o {
+        Object::Reference(id) => doc.get_object(*id).ok().cloned(),
+        other => Some(other.clone()),
+    };
+    let annots = deref(doc.get_dictionary(page).ok()?.get(b"Annots").ok()?)?;
+    annots.as_array().ok()?.iter().find_map(|a| {
+        let annot = deref(a)?;
+        let action = deref(annot.as_dict().ok()?.get(b"A").ok()?)?;
+        let uri = action.as_dict().ok()?.get(b"URI").ok()?.as_str().ok()?;
+        Some(String::from_utf8_lossy(uri).into_owned())
+    })
+}
+
+/// In the PDF `src`, the page carrying a link to `marks[n]` gets the look of the first page of `drawings[n]`. The page
+/// itself stays the same object, so links and bookmarks that lead to it still do. Every mark must be found.
+pub fn put_drawings(src: &Path, marks: &[String], drawings: &[std::path::PathBuf], out: &Path) -> Result<(), String> {
+    let mut doc = Document::load(src).map_err(|e| format!("{}: {e}", src.display()))?;
+    flatten_inherited(&mut doc);
+    let pages: Vec<ObjectId> = doc.get_pages().into_values().collect();
+    for (mark, path) in marks.iter().zip(drawings) {
+        let page = *pages.iter().find(|p| linked_address(&doc, **p).as_ref() == Some(mark)).ok_or("the page of a drawing was not found")?;
+        let mut drawing = Document::load(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        flatten_inherited(&mut drawing);
+        drawing.renumber_objects_with(doc.max_id + 1);
+        doc.max_id = drawing.max_id;
+        let first = *drawing.get_pages().values().next().ok_or("a drawing has no page")?;
+        let look = drawing.get_dictionary(first).map_err(|e| e.to_string())?.clone();
+        for (id, object) in drawing.objects {
+            if !matches!(object.type_name().unwrap_or(b""), b"Catalog" | b"Pages" | b"Page" | b"Outlines" | b"Outline") {
+                doc.objects.insert(id, object);
+            }
+        }
+        let Ok(Object::Dictionary(target)) = doc.get_object_mut(page) else { return Err("a page cannot be changed".to_owned()) };
+        for key in [b"Annots".as_slice(), b"CropBox", b"Rotate", b"Group"] {
+            target.remove(key);
+        }
+        for key in [b"Contents".as_slice(), b"Resources", b"MediaBox", b"CropBox", b"Group"] {
+            if let Ok(value) = look.get(key) {
+                target.set(key, value.clone());
+            }
+        }
+    }
+    doc.prune_objects();
+    doc.save(out).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
 /// Writes `src` to `out` with page 1's MediaBox and CropBox set to `rect` (`[x0, y0, x1, y1]`, points,
 /// origin at the bottom left) and every other page dropped. The content is not touched, so the page
 /// keeps its vector data and its size on disk.
