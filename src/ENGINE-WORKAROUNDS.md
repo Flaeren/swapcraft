@@ -68,6 +68,18 @@ Heading format: `## <Engine>: <what we fix>` (the script reads it).
   `05/11/2026`), and keeps `00123` and numbers over 15 digits as text, before handing the CSV to the engine.
 - **Check:** feed such a CSV to the bare engine and compare the cells it reads with what the file says.
 
+## GridCraft: `convert` to PDF prints the active sheet only
+- **The gap:** the other sheets of a workbook are dropped without a word (seen on 0.19.1 and 0.20.0).
+- **Our fix:** `vf-core/src/sheet.rs` (`workbook_pdf`) prints a workbook with several sheets through
+  `run --cmd file.print={"sheets":"all"}`; Numbers files and Excel files embedded in Word go the same way.
+- **Check:** `gridcraft-cli convert` a three-sheet workbook to PDF and count the pages.
+
+## GridCraft: a CSV printed to PDF keeps the default column width
+- **The gap:** dates come out as `#######` and long numbers rounded or in powers of ten (0.19.1 and 0.20.0).
+- **Our fix:** `vf-core/src/sheet.rs` (`csv_layout`) sets each column's width from its text and a number format for
+  numbers of more than nine digits. `home.autofitColumnWidth` was not enough: it still rounds `1234567.89`.
+- **Check:** `gridcraft-cli convert` a CSV with `2026-11-05` and `-98765432.15` to PDF and read the text.
+
 ## CADCraft: tilted block inserts
 - **The gap:** inserts of blocks with a tilt come out wrong (issue storytold/cadcraft#1158).
 - **Our fix:** we build CADCraft ourselves with `vendor/cadcraft-tilted-insert.patch` (`vendor/cadcraft/`).

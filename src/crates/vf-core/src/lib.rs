@@ -31,6 +31,7 @@ pub mod sheet;
 pub mod shortcuts;
 pub mod sniff;
 pub mod tray;
+pub mod trouble;
 pub mod update;
 
 pub use i18n::{t, tf};

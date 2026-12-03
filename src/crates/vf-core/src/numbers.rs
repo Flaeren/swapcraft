@@ -171,7 +171,7 @@ fn rgb_of(color: &[u8]) -> Option<[u8; 3]> {
     Some([ch(3)?, ch(4)?, ch(5)?])
 }
 
-fn column_letters(mut c: usize) -> String {
+pub(crate) fn column_letters(mut c: usize) -> String {
     let mut s = Vec::new();
     loop {
         s.push(b'A' + (c % 26) as u8);

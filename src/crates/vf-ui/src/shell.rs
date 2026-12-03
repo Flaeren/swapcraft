@@ -33,7 +33,7 @@ pub type Runner = fn(&Spec, &std::path::Path, &std::path::Path) -> Result<PathBu
 /// (a bit depth, a compression...).
 pub struct FormatDef {
     pub ext: &'static str,
-    /// Shown in the list: a format name, so not translated.
+    /// Shown in the list, translated when it has words in it (`routes::shown_label`).
     pub label: &'static str,
     pub args: &'static [&'static str],
 }
@@ -57,6 +57,9 @@ pub struct Config {
     pub out_ext: &'static str,
     /// Output formats to choose from. Empty: the app always writes `out_ext`.
     pub formats: &'static [FormatDef],
+    /// The format to preselect when every file already has the default's type and converting to that type again is
+    /// useful (an MP4 made smaller). `None`: the first format of another type is taken.
+    pub same_type: Option<usize>,
     pub quality: Option<QualityDef>,
     /// How one file is converted, when the engine has no plain `convert <in> <out>` (FilmCraft: see `vf_core::film`).
     pub runner: Option<Runner>,
@@ -170,7 +173,7 @@ impl ConverterApp {
         let exts: Vec<String> = self.files.iter().map(|f| vf_core::sniff::ext_or_kind(f)).collect();
         let current = self.cfg.formats[self.format].ext;
         if exts.iter().all(|e| same(e, current))
-            && let Some(i) = self.cfg.formats.iter().position(|f| !same(f.ext, current))
+            && let Some(i) = self.cfg.same_type.or_else(|| self.cfg.formats.iter().position(|f| !same(f.ext, current)))
         {
             self.format = i;
         }
@@ -275,7 +278,7 @@ pub fn drain(rx: &mpsc::Receiver<Event>, log: &mut Vec<(String, Kind)>, progress
                 progress.0 = index + 1;
                 match outcome.result {
                     Ok(out) => log.push((format!("    OK → {}", out.display()), Kind::Good)),
-                    Err(msg) => log.push((tf("ui.line_error", &[("msg", &msg)]), Kind::Bad)),
+                    Err(msg) => log.push((tf("ui.line_error", &[("msg", &vf_core::trouble::explain(&outcome.source, &msg))]), Kind::Bad)),
                 }
             }
             Event::Note(msg) => log.push((tf("ui.line_note", &[("msg", &msg)]), Kind::Plain)),
@@ -460,11 +463,11 @@ impl ConverterApp {
         if !self.cfg.formats.is_empty() {
             section(ui, tk, &t("ui.convert_to"));
             egui::ComboBox::from_id_salt("out-format")
-                .selected_text(self.cfg.formats[self.format].label)
+                .selected_text(vf_core::routes::shown_label(self.cfg.formats[self.format].label))
                 .width(260.0)
                 .show_ui(ui, |ui| {
                     for (i, f) in self.cfg.formats.iter().enumerate() {
-                        if ui.selectable_value(&mut self.format, i, f.label).clicked() {
+                        if ui.selectable_value(&mut self.format, i, vf_core::routes::shown_label(f.label)).clicked() {
                             self.format_chosen = true;
                         }
                     }

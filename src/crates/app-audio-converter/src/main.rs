@@ -23,6 +23,7 @@ static CONFIG: Config = Config {
         FormatDef { ext: "mp3", label: "MP3 · 320 kbps", args: &[] },
         FormatDef { ext: "m4a", label: "M4A · AAC", args: &[] },
     ],
+    same_type: None,
     quality: None,
     runner: Some(vf_core::audio::convert),
     options: &[

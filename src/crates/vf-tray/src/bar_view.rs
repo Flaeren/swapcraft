@@ -1,6 +1,7 @@
 //! What the drop bar looks like: its sizes, the view of the state it draws and the bitmap. Nothing here touches
 //! a window or the system, so every platform draws the same bar and a test can render it to a PNG.
 
+use crate::texts::{t, tf};
 use tiny_skia::{Color, FillRule, GradientStop, LinearGradient, Paint, Pixmap, Point, SpreadMode, Stroke, StrokeDash, Transform};
 
 use crate::draw::{self as gfx, FAINT, INK, LINE, STRONG, VIOLET};
@@ -21,7 +22,9 @@ pub const CHIP_GAP: f32 = 8.0;
 pub const PANEL_W: f32 = 224.0;
 pub const PANEL_X: f32 = 40.0;
 /// What a format shows in place of its extension when its engine is not on this PC.
-pub const MISSING: &str = "manca";
+pub fn missing_word() -> String {
+    t("tray.chip_missing")
+}
 
 // ---------- layout and drawing ----------
 
@@ -104,16 +107,16 @@ pub fn render(v: &View) -> Pixmap {
     let tt = v.title_top();
     let tx = (v.extra() + SLOT_X) * s + 2.0 * s;
     let (l1, l2) = if let Some(n) = v.accepted {
-        ("AVVIATO".to_owned(), if n == 1 { "1 FILE".to_owned() } else { format!("{n} FILE") })
+        (t("tray.started"), if n == 1 { t("tray.files_one") } else { tf("tray.files_many", &[("n", &n.to_string())]) })
     } else if v.offer.is_empty() {
-        ("NESSUNA".to_owned(), "CONVERSIONE".to_owned())
+        (t("tray.none_1"), t("tray.none_2"))
     } else if !v.offer.slots.iter().any(|s| s.available) {
         // every format needs an engine this PC does not have
-        ("MOTORE NON".to_owned(), "INSTALLATO".to_owned())
+        (t("tray.engine_1"), t("tray.engine_2"))
     } else if v.pick {
-        ("SCEGLI IL".to_owned(), "FORMATO".to_owned())
+        (t("tray.pick_1"), t("tray.pick_2"))
     } else {
-        ("LASCIA QUI PER".to_owned(), "CONVERTIRE".to_owned())
+        (t("tray.drop_1"), t("tray.drop_2"))
     };
     gfx::draw_text(&mut pm, &f.plex, 10.0 * s, 0.9 * s, tx, tt + 5.0 * s, VIOLET, &l1);
     gfx::draw_text(&mut pm, &f.plex, 10.0 * s, 0.9 * s, tx, tt + 18.0 * s, VIOLET, &l2);
@@ -160,15 +163,15 @@ pub fn render(v: &View) -> Pixmap {
     for (i, slot) in v.offer.slots.iter().enumerate() {
         let more = v.offer.is_more_slot(i);
         let chosen = v.accepted.is_some() && v.hot == i as i32;
-        let ext = if chosen { "avviato".to_owned() } else { ext_text(slot, more) };
-        let ext = if slot.available || more { ext } else { MISSING.to_owned() };
+        let ext = if chosen { t("tray.chip_started") } else { ext_text(slot, more) };
+        let ext = if slot.available || more { ext } else { missing_word() };
         draw_pill(&mut pm, v.slot_box(i), v.hot == i as i32, true, slot.available, &slot.label, &ext);
     }
     if v.expanded {
-        gfx::draw_text(&mut pm, &f.plex, 10.0 * s, 0.9 * s, PANEL_X * s + 2.0 * s, tt + 5.0 * s, VIOLET, if v.choice { "COME UNIRLI?" } else { "TUTTI I FORMATI" });
+        gfx::draw_text(&mut pm, &f.plex, 10.0 * s, 0.9 * s, PANEL_X * s + 2.0 * s, tt + 5.0 * s, VIOLET, &t(if v.choice { "tray.how_merge" } else { "tray.all_formats" }));
         for (k, slot) in v.offer.more.iter().enumerate() {
             let chosen = v.accepted.is_some() && v.hot == CHIP_BASE + k as i32;
-            let ext = if chosen { "avviato".to_owned() } else if slot.available { ext_text(slot, false) } else { MISSING.to_owned() };
+            let ext = if chosen { t("tray.chip_started") } else if slot.available { ext_text(slot, false) } else { missing_word() };
             draw_pill(&mut pm, v.chip_box(k), v.hot == CHIP_BASE + k as i32, false, slot.available, &slot.label, &ext);
         }
     }

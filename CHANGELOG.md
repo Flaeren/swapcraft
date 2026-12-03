@@ -4,6 +4,18 @@ All notable changes to SwapCraft (formerly voidflare) are listed here. The forma
 
 ## [Unreleased]
 
+### Added
+
+- **Simultaneous downloads.** In the settings you choose how many apps are installed or updated at once: 1 (the default) to 4, or no limit. The others wait their turn, each with its own Cancel, and "Cancel all" stops every download. INSTALL and UPDATE can be pressed while another download is running.
+
+### Changed
+
+- A download that fails or is cancelled now stops only that app: the others in line go on.
+
+### Fixed
+
+- The drop bar, its queue card, tray menu and notifications were in Italian for everyone: they now follow the language chosen in SwapCraft (English, Italian, Spanish, French, German).
+
 ## [0.9.2] - 2026-11-29
 
 ### Changed

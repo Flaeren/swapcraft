@@ -12,7 +12,7 @@ ui.clear	Clear	Svuota	Vaciar	Vider	Leeren
 ui.count_one	{n} file	{n} file	{n} archivo	{n} fichier	{n} Datei
 ui.count_many	{n} files	{n} file	{n} archivos	{n} fichiers	{n} Dateien
 ui.save_where	Where to save	Dove salvare	Dónde guardar	Où enregistrer	Speicherort
-ui.save_beside	Next to each document	Accanto a ogni documento	Junto a cada documento	À côté de chaque document	Neben jedem Dokument
+ui.save_beside	Next to each file	Accanto a ogni file	Junto a cada archivo	À côté de chaque fichier	Neben jeder Datei
 ui.save_in	In this folder:	In questa cartella:	En esta carpeta:	Dans ce dossier :	In diesem Ordner:
 ui.browse	Browse…	Sfoglia…	Examinar…	Parcourir…	Durchsuchen…
 ui.cancel	Cancel	Annulla	Cancelar	Annuler	Abbrechen
@@ -48,3 +48,24 @@ ui.password_skip	Skip	Salta	Omitir	Ignorer	Überspringen
 ui.password_text	A password is needed to open {files}.	Serve una password per aprire {files}.	Se necesita una contraseña para abrir {files}.	Un mot de passe est nécessaire pour ouvrir {files}.	Zum Öffnen von {files} wird ein Kennwort benötigt.
 ui.password_wrong	That password does not open {files}. Try again.	Questa password non apre {files}. Riprova.	Esa contraseña no abre {files}. Inténtalo de nuevo.	Ce mot de passe n'ouvre pas {files}. Réessayez.	Dieses Kennwort öffnet {files} nicht. Bitte erneut versuchen.
 sheet.went_to	sheet {sheet} → {file}	foglio {sheet} → {file}	hoja {sheet} → {file}	feuille {sheet} → {file}	Blatt {sheet} → {file}
+route.mp4_h_264_good_quality	MP4 · H.264 · good quality	MP4 · H.264 · buona qualità	MP4 · H.264 · buena calidad	MP4 · H.264 · bonne qualité	MP4 · H.264 · gute Qualität
+route.mp4_h_264_small_file	MP4 · H.264 · small file	MP4 · H.264 · file piccolo	MP4 · H.264 · archivo pequeño	MP4 · H.264 · petit fichier	MP4 · H.264 · kleine Datei
+route.mov_prores_422_hq_for_editing	MOV · ProRes 422 HQ (for editing)	MOV · ProRes 422 HQ (per il montaggio)	MOV · ProRes 422 HQ (para montaje)	MOV · ProRes 422 HQ (pour le montage)	MOV · ProRes 422 HQ (für den Schnitt)
+route.gif_animated_no_sound_long_side_640_px	GIF · animated, no sound (long side 640 px)	GIF · animata, senza audio (lato lungo 640 px)	GIF · animado, sin sonido (lado largo 640 px)	GIF · animé, sans son (grand côté 640 px)	GIF · animiert, ohne Ton (lange Seite 640 px)
+route.sound_only_wav	Sound only · WAV	Solo audio · WAV	Solo audio · WAV	Audio seul · WAV	Nur Ton · WAV
+route.sound_only_mp3	Sound only · MP3	Solo audio · MP3	Solo audio · MP3	Audio seul · MP3	Nur Ton · MP3
+route.sound_only_aac_m4a	Sound only · AAC (M4A)	Solo audio · AAC (M4A)	Solo audio · AAC (M4A)	Audio seul · AAC (M4A)	Nur Ton · AAC (M4A)
+route.sound_only_flac	Sound only · FLAC	Solo audio · FLAC	Solo audio · FLAC	Audio seul · FLAC	Nur Ton · FLAC
+route.wav_16_bit_44_1_khz_cd	WAV · 16-bit · 44.1 kHz (CD)	WAV · 16 bit · 44,1 kHz (CD)	WAV · 16 bits · 44,1 kHz (CD)	WAV · 16 bits · 44,1 kHz (CD)	WAV · 16 Bit · 44,1 kHz (CD)
+route.wav_24_bit_keep_the_sample_rate	WAV · 24-bit (keep the sample rate)	WAV · 24 bit (stessa frequenza)	WAV · 24 bits (misma frecuencia)	WAV · 24 bits (même fréquence)	WAV · 24 Bit (gleiche Abtastrate)
+route.wav_32_bit_float	WAV · 32-bit float	WAV · 32 bit in virgola mobile	WAV · 32 bits en coma flotante	WAV · 32 bits en virgule flottante	WAV · 32 Bit Gleitkomma
+route.text_txt	Text (TXT)	Testo (TXT)	Texto (TXT)	Texte (TXT)	Text (TXT)
+route.html_one_page_pictures_inside	HTML (one page, pictures inside)	HTML (una pagina, immagini incluse)	HTML (una página, imágenes incluidas)	HTML (une page, images incluses)	HTML (eine Seite, Bilder enthalten)
+route.eml_messages	EML messages	Messaggi EML	Mensajes EML	Messages EML	EML-Nachrichten
+route.calendar_ics_from_pst	Calendar (ICS), from PST	Calendario (ICS), da PST	Calendario (ICS), de PST	Calendrier (ICS), depuis PST	Kalender (ICS), aus PST
+route.contacts_vcf_from_pst	Contacts (VCF), from PST	Contatti (VCF), da PST	Contactos (VCF), de PST	Contacts (VCF), depuis PST	Kontakte (VCF), aus PST
+route.csv_one_file_per_sheet	CSV · one file per sheet	CSV · un file per foglio	CSV · un archivo por hoja	CSV · un fichier par feuille	CSV · eine Datei pro Blatt
+err.empty	The file is empty.	Il file è vuoto.	El archivo está vacío.	Le fichier est vide.	Die Datei ist leer.
+err.password	The file is protected by a password.	Il file è protetto da password.	El archivo está protegido con contraseña.	Le fichier est protégé par un mot de passe.	Die Datei ist mit einem Passwort geschützt.
+err.damaged	The file is damaged, or it is not really a {type} file.	Il file è danneggiato, oppure non è davvero un file {type}.	El archivo está dañado, o no es realmente un archivo {type}.	Le fichier est endommagé, ou ce n'est pas vraiment un fichier {type}.	Die Datei ist beschädigt oder nicht wirklich eine {type}-Datei.
+err.engine	Conversion failed. The engine says: {msg}	Conversione non riuscita. Il motore dice: {msg}	La conversión ha fallado. El motor dice: {msg}	La conversion a échoué. Le moteur dit : {msg}	Umwandlung fehlgeschlagen. Der Motor meldet: {msg}

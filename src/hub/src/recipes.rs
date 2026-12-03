@@ -118,9 +118,11 @@ fn outline(r: &Recipe) -> String {
         [one, two] => parts.push(format!("{}/{}", one.to_uppercase(), two.to_uppercase())),
         many => parts.push(format!("{} {}", many.len(), tr("rec.types"))),
     }
+    let targets = convert_targets();
     for s in &r.steps {
         parts.push(match s {
-            Step::Convert(to) => to.to_uppercase(),
+            // the format's own name, not the route id (`PDF-SHEETS`)
+            Step::Convert(to) => targets.iter().find(|(id, _)| id == to).map_or_else(|| to.to_uppercase(), |(_, label)| label.clone()),
             other => step_name(other.kind()),
         });
     }

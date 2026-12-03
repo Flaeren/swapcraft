@@ -22,6 +22,7 @@ mod glow;
 mod model;
 mod offer;
 mod queue;
+mod texts;
 mod watcher;
 
 // The drawing commands (--render-*) for the systems whose own entry point below does not have them

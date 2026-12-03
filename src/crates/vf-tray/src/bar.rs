@@ -103,6 +103,16 @@ fn class_of(hwnd: HWND) -> String {
     String::from_utf16_lossy(&buf[..n])
 }
 
+/// The top-level window the pointer is on: the one that gets the press. Not the active one: at the moment of the
+/// press that is still the window used before, so a drag out of an Explorer window that was not active (right after
+/// another program, SwapCraft included) went unseen, until a click had made Explorer active.
+fn window_under(x: i32, y: i32) -> HWND {
+    unsafe {
+        let h = WindowFromPoint(POINT { x, y });
+        if h.0.is_null() { h } else { GetAncestor(h, GA_ROOT) }
+    }
+}
+
 /// Whether the point is inside the client area of `top` (all but its title bar and borders), worked out from the
 /// window's own rectangles: nothing is sent to the program that owns it.
 fn in_client_area(top: HWND, x: i32, y: i32) -> bool {
@@ -318,6 +328,7 @@ fn redraw(hwnd: HWND) {
 // ---------- show / hide ----------
 
 fn show(hwnd: HWND) {
+    crate::texts::refresh();
     let (cx, cy) = gfx::cursor();
     let mon = gfx::monitor_at(cx, cy);
     {
@@ -532,22 +543,23 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                             begin_hide(hwnd);
                         }
                     }
-                    let fg = unsafe { GetForegroundWindow() };
-                    let front = matches!(class_of(fg).as_str(), "CabinetWClass" | "ExploreWClass" | "Progman" | "WorkerW");
+                    let under = window_under(x, y);
+                    let front = matches!(class_of(under).as_str(), "CabinetWClass" | "ExploreWClass" | "Progman" | "WorkerW");
                     let hit = if front { hit_test(x, y) } else { 0 };
                     // Not a title bar, not a border. Explorer answers WM_NCHITTEST (HTCLIENT = 1), but it may be too
                     // busy to answer in time (a folder of videos: it is preparing their thumbnails); then the window's own
                     // rectangles decide, which need no answer from it.
-                    let in_client = front && hit != 1 && in_client_area(fg, x, y);
+                    let in_client = front && hit != 1 && in_client_area(under, x, y);
                     let client = front && (hit == 1 || (hit == 0 && in_client));
                     if front {
-                        gfx::log(&format!("press at ({x},{y}) on {}: hit test {hit}, inside the client area {in_client}, candidate {client}", class_of(fg)));
+                        let active = class_of(unsafe { GetForegroundWindow() });
+                        gfx::log(&format!("press at ({x},{y}) on {} (active: {active}): hit test {hit}, inside the client area {in_client}, candidate {client}", class_of(under)));
                     }
                     let mut s = st();
                     s.pressed = true;
                     s.candidate = client;
                     s.origin = (x, y);
-                    s.fg_at_down = unsafe { GetForegroundWindow() }.0 as isize;
+                    s.fg_at_down = under.0 as isize;
                     s.pending_since = None;
                     s.press_id += 1;
                     s.item_hit = None;

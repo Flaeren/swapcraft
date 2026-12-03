@@ -20,6 +20,7 @@ static CONFIG: Config = Config {
         FormatDef { ext: "ics", label: "Calendar (ICS), from PST", args: &[] },
         FormatDef { ext: "vcf", label: "Contacts (VCF), from PST", args: &[] },
     ],
+    same_type: None,
     quality: None,
     runner: Some(vf_core::mail::convert),
     options: &[],

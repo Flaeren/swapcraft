@@ -3,6 +3,7 @@
 //! The result goes beside the source file, never over anything. The window code only reads snapshots and is told
 //! through `notify` that something changed.
 
+use crate::texts::{t, tf};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Sender, channel};
@@ -106,7 +107,7 @@ pub fn submit(files: &[PathBuf], to_id: &str, to_label: &str) -> usize {
         let id = NEXT.fetch_add(1, Ordering::Relaxed);
         let name = file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         let route = routes::find_route(&routes::ext_of(file), to_id);
-        let status = if route.is_some() { Status::Waiting } else { Status::Failed("Questo formato non è disponibile per il file.".to_owned()) };
+        let status = if route.is_some() { Status::Waiting } else { Status::Failed(t("tray.no_route")) };
         entries().push(Entry { id, name, to: to_label.to_owned(), source: file.clone(), status });
         if let Some(route) = route {
             let _ = tx.send(Request::One { id, route });
@@ -156,7 +157,7 @@ fn merge_status(outcomes: &[job::Outcome], files: usize) -> Status {
     let failed: Vec<&String> = outcomes.iter().filter_map(|o| o.result.as_ref().err()).collect();
     match (made, failed.first()) {
         (Some(path), None) => Status::Done(path),
-        (Some(path), Some(why)) => Status::Failed(format!("{} su {files} file non uniti ({}): {}", failed.len(), clean(why), path.display())),
+        (Some(path), Some(why)) => Status::Failed(tf("tray.not_merged", &[("n", &failed.len().to_string()), ("files", &files.to_string()), ("why", &clean(why)), ("path", &path.display().to_string())])),
         (None, Some(why)) => Status::Failed(clean(why)),
         (None, None) => Status::Cancelled,
     }
@@ -256,7 +257,7 @@ pub fn push_demo() {
 /// `--selftest-merge <file>...`: the files as ONE PDF through the real queue (no window), then what it made.
 pub fn selftest_merge(files: &[String]) -> Result<(), String> {
     let paths: Vec<PathBuf> = files.iter().map(PathBuf::from).collect();
-    let taken = submit(&paths, MERGE_ID, "PDF unico");
+    let taken = submit(&paths, MERGE_ID, &t("tray.one_pdf"));
     println!("taken {taken} file(s) as one entry");
     let start = std::time::Instant::now();
     while counts().active() > 0 && start.elapsed().as_secs() < 300 {

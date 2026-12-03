@@ -2,6 +2,7 @@
 //! the buttons, the bitmap and the hit test. Nothing here touches a window, so every system draws the same card.
 //! The working bar is a sliding segment, not a percentage: the engines do not report progress.
 
+use crate::texts::{t, tf};
 use tiny_skia::{FillRule, Pixmap, Stroke, Transform};
 
 use crate::draw::{self as gfx, CARD, CHIP, FAINT, GREEN, INK, LINE, MUTED, ORANGE, RED, STRONG};
@@ -29,42 +30,42 @@ pub fn ordered(all: Vec<Entry>) -> Vec<Entry> {
 
 pub fn summary(c: &Counts, empty: bool) -> String {
     if empty {
-        "Nessun lavoro".to_owned()
+        t("tray.empty")
     } else if c.running > 0 && c.waiting > 0 {
-        format!("{} in corso \u{b7} {} in coda", c.running, c.waiting)
+        tf("tray.running_waiting", &[("running", &c.running.to_string()), ("waiting", &c.waiting.to_string())])
     } else if c.running > 0 {
-        format!("{} in corso", c.running)
+        tf("tray.running", &[("n", &c.running.to_string())])
     } else if c.waiting > 0 {
-        format!("{} in coda", c.waiting)
+        tf("tray.waiting", &[("n", &c.waiting.to_string())])
     } else if c.failed > 0 {
-        "Finito, con errori".to_owned()
+        t("tray.done_errors")
     } else {
-        "Tutto fatto".to_owned()
+        t("tray.all_done")
     }
 }
 
 pub struct Layout {
     pub height: f32,
     /// (hit id, x, y, w, h, label) in logical pixels.
-    pub buttons: Vec<(i32, f32, f32, f32, f32, &'static str)>,
+    pub buttons: Vec<(i32, f32, f32, f32, f32, String)>,
 }
 
 pub fn layout(rows: usize, c: &Counts, has_finished: bool) -> Layout {
     let f = gfx::fonts();
     let body = if rows == 0 { EMPTY_H } else { rows as f32 * ROW_H };
     let height = HEAD_H + body + FOOT_H;
-    let mut labels: Vec<(i32, &'static str)> = vec![(BTN_OPEN, "Apri SwapCraft")];
+    let mut labels: Vec<(i32, String)> = vec![(BTN_OPEN, t("tray.open_app"))];
     if has_finished {
-        labels.push((BTN_CLEAR, "Svuota"));
+        labels.push((BTN_CLEAR, t("tray.clear")));
     }
     if c.active() > 0 {
-        labels.push((BTN_CANCEL, "Annulla tutto"));
+        labels.push((BTN_CANCEL, t("tray.cancel_all")));
     }
     let y = HEAD_H + body + 11.0;
     let mut x = PAD;
     let mut buttons = Vec::new();
     for (id, label) in labels {
-        let w = gfx::text_width(&f.inter, 12.0, 0.0, label) + 28.0;
+        let w = gfx::text_width(&f.inter, 12.0, 0.0, &label) + 28.0;
         buttons.push((id, x, y, w, 30.0, label));
         x += w + 8.0;
     }
@@ -91,7 +92,7 @@ pub fn render(scale: f32, rows: &[Entry], c: &Counts, has_finished: bool, hot: i
     };
     hline(&mut pm, HEAD_H - 1.0);
     if rows.is_empty() {
-        gfx::draw_text(&mut pm, &f.inter, 12.0 * s, 0.0, PAD * s, (HEAD_H + EMPTY_H / 2.0) * s, FAINT, "Trascina un file sul bordo dello schermo.");
+        gfx::draw_text(&mut pm, &f.inter, 12.0 * s, 0.0, PAD * s, (HEAD_H + EMPTY_H / 2.0) * s, FAINT, &t("tray.drag_hint"));
     }
     for (i, e) in rows.iter().enumerate() {
         let y0 = HEAD_H + i as f32 * ROW_H;
@@ -99,16 +100,16 @@ pub fn render(scale: f32, rows: &[Entry], c: &Counts, has_finished: bool, hot: i
             pm.fill_path(&gfx::round_rect(6.0 * s, (y0 + 2.0) * s, (W - 12.0) * s, (ROW_H - 4.0) * s, 8.0 * s), &gfx::paint(gfx::with_alpha(CHIP, 200)), FillRule::Winding, Transform::identity(), None);
         }
         let (status, color) = match &e.status {
-            Status::Running => ("in corso", ORANGE),
-            Status::Waiting => ("in coda", FAINT),
-            Status::Done(_) => ("fatto", GREEN),
-            Status::Failed(_) => ("errore", RED),
-            Status::Cancelled => ("annullato", FAINT),
+            Status::Running => (t("tray.st_running"), ORANGE),
+            Status::Waiting => (t("tray.st_waiting"), FAINT),
+            Status::Done(_) => (t("tray.st_done"), GREEN),
+            Status::Failed(_) => (t("tray.st_failed"), RED),
+            Status::Cancelled => (t("tray.st_cancelled"), FAINT),
         };
-        let sw = gfx::text_width(&f.plex, 10.5 * s, 0.0, status);
+        let sw = gfx::text_width(&f.plex, 10.5 * s, 0.0, &status);
         let name = gfx::fit(&f.inter, 12.5 * s, (W - 2.0 * PAD) * s - sw - 14.0 * s, &e.name);
         gfx::draw_text(&mut pm, &f.inter, 12.5 * s, 0.0, PAD * s, (y0 + 16.0) * s, INK, &name);
-        gfx::draw_text_right(&mut pm, &f.plex, 10.5 * s, (W - PAD) * s, (y0 + 16.0) * s, color, status);
+        gfx::draw_text_right(&mut pm, &f.plex, 10.5 * s, (W - PAD) * s, (y0 + 16.0) * s, color, &status);
         let max2 = (W - 2.0 * PAD) * s;
         match &e.status {
             Status::Running => {

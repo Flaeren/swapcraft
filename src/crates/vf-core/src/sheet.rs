@@ -1,7 +1,9 @@
 //! Excel to PDF's conversions on GridCraft: PDF, XLSX and CSV, with two things the engine does not do alone.
 //!
 //! - A workbook with several sheets becomes one CSV per sheet beside it (`Budget - January.csv`): GridCraft's
-//!   `convert` writes only the active sheet and drops the others without a word.
+//!   `convert` writes only the active sheet and drops the others without a word. For a PDF every sheet is printed.
+//! - A CSV carries no column widths: for a PDF they are set from its text, or dates and long numbers come out as
+//!   `#######` or rounded.
 //! - A CSV is read the way it was meant before GridCraft sees it. A CSV saved by Excel in Italian, Spanish, French
 //!   or German uses `;`, a decimal comma and day-first dates: GridCraft would keep `12,5` as text and read
 //!   `05/11/2026` as 11 May. Codes with a leading zero (`00123`) and numbers longer than 15 digits stay text in every CSV, since a
@@ -39,6 +41,16 @@ fn convert_in(tmp: &Path, spec: &Spec, src: &Path, out_dir: &Path, note: &dyn Fn
         if let Some(text) = tidy_csv(&bytes, ext == "tsv") {
             source = tmp.join(format!("{stem}.csv"));
             fs::write(&source, text).map_err(|e| e.to_string())?;
+        }
+    }
+    if spec.out_ext == "pdf" {
+        let made = match ext.as_str() {
+            "csv" | "tsv" => Some(csv_pdf(&spec.cli, &source, tmp)?),
+            "xlsx" => workbook_pdf(&spec.cli, &source, tmp)?,
+            _ => None,
+        };
+        if let Some(made) = made {
+            return job::deliver(&made, out_dir, &format!("{stem}.pdf"));
         }
     }
     if !matches!(spec.out_ext.as_str(), "csv" | "tsv") || ext != "xlsx" {
@@ -103,8 +115,11 @@ fn numbers_workbook(tmp: &Path, spec: &Spec, wb: &crate::numbers::Workbook, stem
         flips.extend(flipped);
         run_script(&spec.cli, &crate::numbers::script::build(wb, &dropped, &flips), &xlsx, &work)?;
     }
+    let every_sheet = if spec.out_ext == "pdf" { workbook_pdf(&spec.cli, &xlsx, &work)? } else { None };
     let made = if spec.out_ext == "xlsx" {
         xlsx
+    } else if let Some(pdf) = every_sheet {
+        pdf
     } else {
         let out = work.join(format!("{stem}.{}", spec.out_ext));
         run_script(&spec.cli, &crate::numbers::script::build(wb, &dropped, &flips), &out, &work)?;
@@ -247,6 +262,103 @@ fn numbers_via_csv(tmp: &Path, spec: &Spec, wb: &crate::numbers::Workbook, stem:
 fn sheet_went_to(sheet: &str, file: &str) -> String {
     let said = crate::tf("sheet.went_to", &[("sheet", sheet), ("file", file)]);
     if said.starts_with("sheet.went_to") { format!("sheet {sheet} → {file}") } else { said }
+}
+
+/// A workbook with more than one sheet printed whole (empty and hidden sheets left out, each page in its sheet's
+/// own orientation), as a file in `tmp`. `None` when there is one sheet, or the workbook cannot be listed: the plain
+/// conversion does that, and says what is wrong with a file it cannot read.
+pub(crate) fn workbook_pdf(cli: &Path, src: &Path, tmp: &Path) -> Result<Option<PathBuf>, String> {
+    let input = tmp.join("print-in.xlsx");
+    fs::copy(src, &input).map_err(|e| e.to_string())?;
+    let mut cmd = Command::new(cli);
+    cmd.arg("info").arg("--json").arg(&input);
+    let Ok(printed) = job::run_capture(&mut cmd, tmp) else { return Ok(None) };
+    let Ok(info) = serde_json::from_str::<serde_json::Value>(&printed) else { return Ok(None) };
+    let sheets = info["sheets"].as_array().map(Vec::as_slice).unwrap_or_default();
+    if sheets.len() < 2 || !sheets.iter().any(|s| s["cells"].as_u64().unwrap_or(0) > 0) {
+        return Ok(None);
+    }
+    print_all(cli, &input, Vec::new(), tmp).map(Some)
+}
+
+/// A CSV or TSV as a PDF, with the columns made wide enough for what is in them.
+fn csv_pdf(cli: &Path, src: &Path, tmp: &Path) -> Result<PathBuf, String> {
+    let tab = src.extension().is_some_and(|e| e.eq_ignore_ascii_case("tsv"));
+    let bytes = fs::read(src).map_err(|e| format!("{}: {e}", src.display()))?;
+    let input = tmp.join(if tab { "print-in.tsv" } else { "print-in.csv" });
+    fs::write(&input, &bytes).map_err(|e| e.to_string())?;
+    let text = decode(&bytes);
+    let rows = parse(&text, if tab { '\t' } else { delimiter(&text) });
+    print_all(cli, &input, csv_layout(&rows), tmp)
+}
+
+/// Runs `commands` on `input` and prints every sheet to a PDF in `tmp`.
+fn print_all(cli: &Path, input: &Path, mut commands: Vec<String>, tmp: &Path) -> Result<PathBuf, String> {
+    let absolute = |p: &Path| std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf());
+    let out = absolute(&tmp.join("print.pdf"));
+    let _ = fs::remove_file(&out);
+    let params = serde_json::json!({ "path": out.to_string_lossy(), "sheets": "all" });
+    commands.push(format!("file.print={params}"));
+    let script = tmp.join("print.jsonl");
+    fs::write(&script, commands.join("\n")).map_err(|e| e.to_string())?;
+    let mut cmd = Command::new(cli);
+    cmd.arg("run").arg("--in").arg(absolute(input)).arg("--script").arg(absolute(&script)).arg("--quiet");
+    job::run_command(&mut cmd, tmp)?;
+    if out.is_file() { Ok(out) } else { Err("GridCraft wrote no file".to_owned()) }
+}
+
+/// The widest a column is made, in characters: longer text runs on into the empty cells beside it.
+const WIDEST: usize = 60;
+/// Columns beyond these keep the engine's width, and so do number formats beyond this many commands.
+const COLUMNS: usize = 256;
+const FORMATS: usize = 4000;
+
+/// The commands that set the column widths from the text, and show in full the numbers the General format would
+/// round (more than nine digits).
+fn csv_layout(rows: &[Vec<String>]) -> Vec<String> {
+    let columns = rows.iter().map(Vec::len).max().unwrap_or(0).min(COLUMNS);
+    let mut widths = Vec::new();
+    let mut formats = Vec::new();
+    for c in 0..columns {
+        let letters = crate::numbers::column_letters(c);
+        let cell = |row: &Vec<String>| row.get(c).map(|f| f.trim_start_matches('\'')).unwrap_or_default().to_owned();
+        let longest = rows.iter().map(|r| cell(r).lines().map(|l| l.chars().count()).max().unwrap_or(0)).max().unwrap_or(0);
+        let chars = (longest + 2).clamp(9, WIDEST);
+        widths.push(format!("home.columnWidth={{\"cols\":\"{letters}:{letters}\",\"chars\":{chars}}}"));
+        // neighbouring rows with the same number of decimals are one command
+        let mut run: Option<(usize, usize, usize)> = None; // first row, last row, decimals
+        for (r, row) in rows.iter().enumerate() {
+            let decimals = row.get(c).and_then(|f| long_number(f));
+            match (run, decimals) {
+                (Some((first, last, d)), Some(n)) if d == n && last + 1 == r => run = Some((first, r, d)),
+                _ => {
+                    if let Some(done) = run.take() {
+                        formats.push(number_format(&letters, done));
+                    }
+                    run = decimals.map(|d| (r, r, d));
+                }
+            }
+        }
+        if let Some(done) = run {
+            formats.push(number_format(&letters, done));
+        }
+    }
+    formats.truncate(FORMATS);
+    widths.extend(formats);
+    widths
+}
+
+/// The decimals of a plain number with more than nine digits (a code kept as text starts with `'` and is not one).
+fn long_number(field: &str) -> Option<usize> {
+    let digits = field.strip_prefix('-').unwrap_or(field);
+    let (whole, part) = digits.split_once('.').unwrap_or((digits, ""));
+    let all = |s: &str| s.bytes().all(|b| b.is_ascii_digit());
+    (!whole.is_empty() && all(whole) && all(part) && whole.len() + part.len() > 9).then_some(part.len().min(10))
+}
+
+fn number_format(letters: &str, (first, last, decimals): (usize, usize, usize)) -> String {
+    let code = if decimals == 0 { "0".to_owned() } else { format!("0.{}", "0".repeat(decimals)) };
+    format!("home.numberFormat={{\"range\":\"{letters}{}:{letters}{}\",\"code\":\"{code}\"}}", first + 1, last + 1)
 }
 
 /// The names of the sheets that hold something, in workbook order (GridCraft's `info --json`).
@@ -646,6 +758,48 @@ mod tests {
         assert_eq!(want, got_ok, "series of every chart as in Numbers");
         let pdf = convert(&Spec { out_ext: "pdf".into(), ..spec }, src, &dir).unwrap();
         assert!(fs::read(&pdf).unwrap().starts_with(b"%PDF-"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn columns_are_as_wide_as_their_text_and_long_numbers_show_in_full() {
+        let rows = parse("data,importo,codice\n2026-11-05,123456789012.50,'12345678901234567\n2026-11-06,1234567.89,x\n", ',');
+        let layout = csv_layout(&rows);
+        assert_eq!(layout[0], r#"home.columnWidth={"cols":"A:A","chars":12}"#);
+        assert_eq!(layout[1], r#"home.columnWidth={"cols":"B:B","chars":17}"#);
+        assert_eq!(layout[2], r#"home.columnWidth={"cols":"C:C","chars":19}"#);
+        // only the number General would write in powers of ten; the text code and the shorter number stay as they are
+        assert_eq!(layout[3..], [r#"home.numberFormat={"range":"B2:B2","code":"0.00"}"#.to_owned()]);
+        assert_eq!(long_number("-98765432.15"), Some(2));
+        assert_eq!(long_number("123456789"), None);
+        assert_eq!(long_number("2026-11-05"), None);
+    }
+
+    /// The PDF of a workbook has all its sheets, and a CSV's dates and long numbers are readable (skipped without
+    /// GridCraft).
+    #[test]
+    fn real_engine_pdf_has_every_sheet_and_no_hash_marks() {
+        let Some(cli) = GRIDCRAFT.find() else {
+            eprintln!("GridCraft not installed: skipped");
+            return;
+        };
+        let dir = job::scratch_dir().unwrap();
+        let book = dir.join("due fogli.xlsx");
+        two_sheet_xlsx(&book);
+        let spec = Spec { cli, out_ext: "pdf".into(), extra_args: vec![], env: vec![] };
+        let pdf = lopdf::Document::load(convert(&spec, &book, &dir).unwrap()).unwrap();
+        assert_eq!(pdf.get_pages().len(), 2, "one page for each sheet");
+        let text = pdf.extract_text(&[1, 2]).unwrap();
+        assert!(text.contains("primo") && text.contains("secondo"), "{text}");
+
+        let csv = dir.join("conti.csv");
+        fs::write(&csv, "data,importo\n2026-11-05,1234567.89\n2026-11-06,-98765432.15\n").unwrap();
+        let pdf = lopdf::Document::load(convert(&spec, &csv, &dir).unwrap()).unwrap();
+        let text = pdf.extract_text(&[1]).unwrap();
+        for wanted in ["2026-11-05", "1234567.89", "-98765432.15"] {
+            assert!(text.contains(wanted), "{wanted} is not in: {text}");
+        }
+        assert!(!text.contains('#'), "{text}");
         let _ = fs::remove_dir_all(&dir);
     }
 

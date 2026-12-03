@@ -3,6 +3,7 @@
 //! (a tray icon and a balloon on Windows, the menu bar and a notification on the Mac, a status icon on Linux).
 //! A batch is judged by its own results: how many were done and failed when it began is remembered.
 
+use crate::texts::{t, tf};
 use std::path::PathBuf;
 
 use crate::queue::{Counts, Entry, Status};
@@ -56,7 +57,7 @@ impl Watcher {
         if active && !was {
             self.base = (c.done, c.failed);
         }
-        let mut u = Update { tip: if active { format!("SwapCraft \u{b7} {} in corso", c.active()) } else { "SwapCraft".to_owned() }, ..Default::default() };
+        let mut u = Update { tip: if active { format!("SwapCraft \u{b7} {}", tf("tray.running", &[("n", &c.active().to_string())])) } else { "SwapCraft".to_owned() }, ..Default::default() };
         if active {
             u.glow = Some(GlowCmd::Working);
             return u;
@@ -69,7 +70,7 @@ impl Watcher {
             u.glow = Some(GlowCmd::Finish(false));
             if !card_visible {
                 let (name, why) = entries.iter().rev().find_map(|e| if let Status::Failed(m) = &e.status { Some((e.name.clone(), m.clone())) } else { None }).unwrap_or_default();
-                u.notice = Some(Notice { title: "Conversione non riuscita".to_owned(), text: format!("{name}: {why}"), target: None, error: true });
+                u.notice = Some(Notice { title: t("tray.failed_title"), text: format!("{name}: {why}"), target: None, error: true });
             }
         } else if done > 0 {
             u.glow = Some(GlowCmd::Finish(true));
@@ -77,9 +78,9 @@ impl Watcher {
                 let last = entries.iter().rev().find_map(|e| if let Status::Done(p) = &e.status { Some(p.clone()) } else { None });
                 let text = if done == 1 {
                     let name = last.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                    format!("{name} \u{e8} pronto. Clicca per vederlo nella cartella.")
+                    tf("tray.ready_one", &[("name", &name)])
                 } else {
-                    format!("{done} file convertiti. Clicca per vederli nella cartella.")
+                    tf("tray.ready_many", &[("n", &done.to_string())])
                 };
                 u.notice = Some(Notice { title: "SwapCraft".to_owned(), text, target: last, error: false });
             }
@@ -103,6 +104,7 @@ mod tests {
 
     #[test]
     fn a_batch_glows_while_it_runs_and_announces_itself_once_at_the_end() {
+        crate::texts::italian_for_tests();
         let mut w = Watcher::default();
         let u = w.update(counts(0, 1, 0, 0), &[entry("a.docx", Status::Running)], false);
         assert_eq!((u.glow, u.notice.is_none(), u.tip.as_str()), (Some(GlowCmd::Working), true, "SwapCraft \u{b7} 1 in corso"));
@@ -118,6 +120,7 @@ mod tests {
 
     #[test]
     fn a_failure_is_red_and_names_the_file_and_the_reason() {
+        crate::texts::italian_for_tests();
         let mut w = Watcher::default();
         w.update(counts(0, 1, 0, 0), &[], false);
         let u = w.update(counts(0, 0, 0, 1), &[entry("b.png", Status::Failed("codec: unrecognized image format".to_owned()))], false);
@@ -128,6 +131,7 @@ mod tests {
 
     #[test]
     fn a_batch_is_judged_by_its_own_results_not_the_old_ones() {
+        crate::texts::italian_for_tests();
         let mut w = Watcher::default();
         // an earlier batch failed once; this one succeeds
         w.update(counts(0, 1, 0, 1), &[], false);
@@ -139,6 +143,7 @@ mod tests {
 
     #[test]
     fn an_open_card_gets_no_notification_and_a_cancel_gets_none_at_all() {
+        crate::texts::italian_for_tests();
         let mut w = Watcher::default();
         w.update(counts(0, 1, 0, 0), &[], true);
         let u = w.update(counts(0, 0, 1, 0), &[entry("d.docx", Status::Done(PathBuf::from("d.pdf")))], true);

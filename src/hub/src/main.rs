@@ -151,7 +151,7 @@ enum Packs {
     Failed(String),
 }
 
-/// An install, update or removal in progress, one at a time.
+/// An install, update or removal in progress.
 struct Job {
     app: usize,
     removing: bool,
@@ -175,13 +175,19 @@ struct Hub {
     apps_dir: PathBuf,
     packs: Packs,
     packs_rx: Option<mpsc::Receiver<Result<Box<Loaded>, String>>>,
-    job: Option<Job>,
-    /// An INSTALL clicked before the pack list was loaded: runs as soon as it arrives.
-    pending_install: Option<usize>,
+    jobs: Vec<Job>,
     /// The card whose REMOVE was clicked once and now asks to be confirmed.
     confirm_remove: Option<usize>,
-    /// UPDATE ALL and INSTALL ALL: the apps still waiting for their turn (the one running is in `job`).
+    /// The apps waiting for their turn to be installed or updated, first in line first (the running ones are in
+    /// `jobs`). An INSTALL clicked before the pack list was loaded waits here too.
     queue: Vec<usize>,
+    /// How many may be installed or updated at once; 0 for no limit.
+    at_once: u8,
+    /// What went wrong since the queue was last empty, one line per app, for the footer.
+    failed: Vec<String>,
+    /// Test hook, like VOIDFLARE_RELEASES_URL: VOIDFLARE_HUB_TAB=installall presses INSTALL ALL once the pack list
+    /// is read (against a local test server), and shows no notifications. `Some(false)` once pressed.
+    install_all_test: Option<bool>,
     /// Notifications waiting to be shown (the text, and whether it is bad news).
     notes: Vec<(String, bool)>,
     /// What each app's `pack.json` says (None: not installed by this installer), same order as `APPS`.
@@ -224,6 +230,14 @@ struct Hub {
 
 /// Left in the data folder by the hub that renamed itself, for the SwapCraft.exe it starts.
 const RENAMED_MARK: &str = "renamed.txt";
+
+/// A small ticked box, drawn with lines (the window's fonts have no check glyph).
+fn tick(p: &egui::Painter, centre: egui::Pos2, color: Color32) {
+    let stroke = egui::Stroke::new(1.2, color);
+    p.rect_stroke(Rect::from_center_size(centre, vec2(11.0, 11.0)), CornerRadius::same(3), stroke, StrokeKind::Inside);
+    p.line_segment([centre + vec2(-2.8, 0.2), centre + vec2(-0.8, 2.2)], stroke);
+    p.line_segment([centre + vec2(-0.8, 2.2), centre + vec2(3.0, -2.0)], stroke);
+}
 
 impl Hub {
     fn new(ctx: &egui::Context) -> Self {
@@ -269,10 +283,12 @@ impl Hub {
             apps_dir,
             packs: Packs::Unknown,
             packs_rx: None,
-            job: None,
-            pending_install: None,
+            jobs: Vec::new(),
             confirm_remove: None,
             queue: Vec::new(),
+            at_once: update::at_once(),
+            failed: Vec::new(),
+            install_all_test: std::env::var("VOIDFLARE_HUB_TAB").is_ok_and(|v| v == "installall").then_some(true),
             notes: Vec::new(),
             installed: vec![None; APPS.len()],
             status: vec![None; APPS.len()],
@@ -330,7 +346,7 @@ impl Hub {
         let mut idx: Vec<usize> = (0..APPS.len())
             .filter(|&i| {
                 let a = &APPS[i];
-                q.is_empty() || [a.name.to_owned(), a.tagline(), a.engine.to_owned()].iter().any(|s| s.to_lowercase().contains(&q))
+                q.is_empty() || [a.name.to_owned(), a.tagline(), a.engine.to_owned(), a.with.unwrap_or_default().to_owned()].iter().any(|s| s.to_lowercase().contains(&q))
             })
             .collect();
         idx.sort_by(|&a, &b| {
@@ -352,8 +368,10 @@ impl eframe::App for Hub {
     fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         self.poll_packs(ctx);
         self.poll_job(ctx);
+        // (also what starts the next ones when the limit is raised in the settings)
+        self.pump(ctx);
         for (text, error) in std::mem::take(&mut self.notes) {
-            if notify::out_of_sight(ctx, frame) {
+            if self.install_all_test.is_none() && notify::out_of_sight(ctx, frame) {
                 notify::show(frame, &text, error);
             }
         }
@@ -416,7 +434,7 @@ impl eframe::App for Hub {
             self.footer(ui, &t);
         });
         let ctx = ui.ctx().clone();
-        self.settings.ui(&ctx, &t, &mut self.auto_on);
+        self.settings.ui(&ctx, &t, &mut self.auto_on, &mut self.at_once);
         if self.renamed_notice && !self.settings.show_welcome() {
             let mut close = false;
             let resp = egui::Modal::new(egui::Id::unique("renamed")).show(&ctx, |ui| {
@@ -515,13 +533,16 @@ impl Hub {
             Ok(loaded) => {
                 self.packs = Packs::Ready(loaded);
                 self.refresh_packs();
-                if let Some(i) = self.pending_install.take() {
-                    self.start_install(ctx, i);
+                if self.install_all_test == Some(true) {
+                    self.install_all_test = Some(false);
+                    self.install_all(ctx);
                 }
+                self.pump(ctx);
             }
             Err(e) => {
                 self.packs = Packs::Failed(e.clone());
-                if self.pending_install.take().is_some() {
+                if !self.queue.is_empty() {
+                    self.queue.clear();
                     self.notice = Some(Said::with("hub.cannot_install", &[("err", &e)]));
                 }
             }
@@ -530,20 +551,73 @@ impl Hub {
 
     /// INSTALL or UPDATE on a card. Needs the pack list: asks for it first if it has not been read yet.
     fn request_install(&mut self, ctx: &egui::Context, i: usize) {
-        self.notice = None;
-        match &self.packs {
-            Packs::Ready(_) => self.start_install(ctx, i),
-            Packs::Loading => self.pending_install = Some(i),
-            Packs::Unknown | Packs::Failed(_) => {
-                self.pending_install = Some(i);
-                self.check_updates(ctx, true);
+        self.enqueue(ctx, &[i]);
+    }
+
+    /// Puts `apps` in line (those already running or waiting are left where they are) and starts what fits.
+    fn enqueue(&mut self, ctx: &egui::Context, apps: &[usize]) {
+        // a new round starts clean; while one is running its errors stay on screen
+        if self.jobs.is_empty() && self.queue.is_empty() {
+            self.failed.clear();
+            self.notice = None;
+        }
+        for &i in apps {
+            if !self.busy(i) {
+                self.queue.push(i);
             }
+        }
+        match &self.packs {
+            Packs::Ready(_) => self.pump(ctx),
+            Packs::Loading => {}
+            Packs::Unknown | Packs::Failed(_) => self.check_updates(ctx, true),
+        }
+    }
+
+    /// Starts the apps next in line while the limit allows. Waits for the pack list.
+    fn pump(&mut self, ctx: &egui::Context) {
+        if !matches!(self.packs, Packs::Ready(_)) {
+            return;
+        }
+        let running = self.jobs.iter().filter(|j| !j.removing).count();
+        for _ in 0..free_places(running, self.at_once, self.queue.len()) {
+            let i = self.queue.remove(0);
+            self.start_install(ctx, i);
+        }
+    }
+
+    /// The install, update or removal running for app `i`.
+    fn job(&self, i: usize) -> Option<&Job> {
+        self.jobs.iter().find(|j| j.app == i)
+    }
+
+    /// Running or waiting for its turn.
+    fn busy(&self, i: usize) -> bool {
+        self.job(i).is_some() || self.queue.contains(&i)
+    }
+
+    /// CANCEL on a card: a waiting app leaves the line, a running download is told to stop. A removal runs to its end.
+    fn cancel_app(&mut self, i: usize) {
+        self.queue.retain(|&q| q != i);
+        if let Some(job) = self.job(i).filter(|j| !j.removing) {
+            job.cancel.store(true, Ordering::Relaxed);
+        }
+    }
+
+    /// The installs and updates running or waiting.
+    fn pending_downloads(&self) -> usize {
+        self.queue.len() + self.jobs.iter().filter(|j| !j.removing).count()
+    }
+
+    fn cancel_all(&mut self) {
+        self.queue.clear();
+        for job in self.jobs.iter().filter(|j| !j.removing) {
+            job.cancel.store(true, Ordering::Relaxed);
         }
     }
 
     fn start_install(&mut self, ctx: &egui::Context, i: usize) {
         let Packs::Ready(l) = &self.packs else { return };
-        if self.job.is_some() {
+        if self.job(i).is_some() {
             return;
         }
         let Some(pack) = l.manifest.packs.iter().find(|p| p.id == APPS[i].id).cloned() else {
@@ -555,7 +629,7 @@ impl Hub {
         let cancel = Arc::new(AtomicBool::new(false));
         let update = matches!(self.status[i], Some(Status::UpdateAvailable));
         let job = Job { app: i, removing: false, update, rx, cancel: cancel.clone(), stage: "app".into(), done: 0, total: 0 };
-        self.job = Some(job);
+        self.jobs.push(job);
         let ctx = ctx.clone();
         std::thread::spawn(move || {
             // The PC's engine is looked at now, not when the list was read: it may have changed since.
@@ -572,11 +646,11 @@ impl Hub {
     }
 
     fn start_remove(&mut self, ctx: &egui::Context, i: usize) {
-        if self.job.is_some() {
+        if self.busy(i) {
             return;
         }
         let (tx, rx) = mpsc::channel();
-        self.job = Some(Job { app: i, removing: true, update: false, rx, cancel: Arc::new(AtomicBool::new(false)), stage: "remove".into(), done: 0, total: 0 });
+        self.jobs.push(Job { app: i, removing: true, update: false, rx, cancel: Arc::new(AtomicBool::new(false)), stage: "remove".into(), done: 0, total: 0 });
         let (apps_dir, id, ctx) = (self.apps_dir.clone(), APPS[i].id, ctx.clone());
         std::thread::spawn(move || {
             let _ = tx.send(JobMsg::Removed(packs::remove(&apps_dir, id)));
@@ -601,69 +675,64 @@ impl Hub {
         apps.iter().filter_map(|&i| l.plans.get(APPS[i].id)).map(|p| p.download_bytes).sum()
     }
 
-    /// INSTALL ALL: installs every missing app, one after the other, through the same queue as UPDATE ALL.
+    /// INSTALL ALL: puts every missing app in line, in the order on screen.
     fn install_all(&mut self, ctx: &egui::Context) {
-        if self.job.is_some() {
-            return;
-        }
-        self.notice = None;
-        self.queue = self.missing();
-        self.next_queued(ctx);
+        let apps = self.as_on_screen(self.missing());
+        self.enqueue(ctx, &apps);
     }
 
-    /// UPDATE ALL: updates every app that can be updated, one after the other.
+    /// UPDATE ALL: puts every app that can be updated in line, in the order on screen.
     fn update_all(&mut self, ctx: &egui::Context) {
-        if self.job.is_some() {
+        let apps = self.as_on_screen(self.updatable());
+        self.enqueue(ctx, &apps);
+    }
+
+    fn as_on_screen(&self, mut apps: Vec<usize>) -> Vec<usize> {
+        apps.sort_by_key(|&i| APPS[i].name.to_lowercase());
+        if self.sort == Sort::NameDesc {
+            apps.reverse();
+        }
+        apps
+    }
+
+    /// Takes in what the running jobs report. One that fails or is cancelled stops alone: the others and the line go on.
+    fn poll_job(&mut self, ctx: &egui::Context) {
+        let mut finished = Vec::new();
+        self.jobs.retain_mut(|job| {
+            let mut end = None;
+            while let Ok(msg) = job.rx.try_recv() {
+                match msg {
+                    JobMsg::Progress(stage, done, total) => (job.stage, job.done, job.total) = (stage, done, total),
+                    JobMsg::Installed(r) => end = Some((r.map(|_| ()), false)),
+                    JobMsg::Removed(r) => end = Some((r, true)),
+                }
+            }
+            let Some((result, removed)) = end else { return true };
+            finished.push((job.app, job.update, result, removed));
+            false
+        });
+        if finished.is_empty() {
             return;
         }
-        self.notice = None;
-        self.queue = self.updatable();
-        self.next_queued(ctx);
-    }
-
-    fn next_queued(&mut self, ctx: &egui::Context) {
-        if !self.queue.is_empty() {
-            let i = self.queue.remove(0);
-            self.start_install(ctx, i);
-        }
-    }
-
-    fn poll_job(&mut self, ctx: &egui::Context) {
-        let Some(job) = &mut self.job else { return };
-        let mut finished = None;
-        while let Ok(msg) = job.rx.try_recv() {
-            match msg {
-                JobMsg::Progress(stage, done, total) => (job.stage, job.done, job.total) = (stage, done, total),
-                JobMsg::Installed(r) => finished = Some((job.app, r.map(|_| ()), false)),
-                JobMsg::Removed(r) => finished = Some((job.app, r, true)),
-            }
-        }
-        if let Some((app, result, removed)) = finished {
-            let update = job.update;
-            self.job = None;
-            let result_was_cancel = matches!(&result, Err(e) if e.contains("ancel"));
-            self.notice = match result {
-                Ok(()) => None,
-                Err(e) if e.contains("ancel") => None,
-                Err(e) => Some(Said::raw(format!("{}: {e}", APPS[app].name))),
-            };
-            if !removed && !result_was_cancel {
-                let key = match (update, self.notice.is_none()) {
+        for (app, update, result, removed) in finished {
+            let cancelled = matches!(&result, Err(e) if e.contains("ancel"));
+            let error = result.err().filter(|_| !cancelled);
+            if !removed && !cancelled {
+                let key = match (update, error.is_none()) {
                     (true, true) => "hub.note_updated",
                     (true, false) => "hub.note_update_failed",
                     (false, true) => "hub.note_installed",
                     (false, false) => "hub.note_install_failed",
                 };
-                self.notes.push((trf(key, &[("app", APPS[app].name)]), self.notice.is_some()));
+                self.notes.push((trf(key, &[("app", APPS[app].name)]), error.is_some()));
             }
-            self.refresh_packs();
-            // a failure or a cancel stops the rest of the queue; a good one hands over to the next app
-            if self.notice.is_some() || result_was_cancel {
-                self.queue.clear();
-            } else {
-                self.next_queued(ctx);
+            if let Some(e) = error {
+                self.failed.push(format!("{}: {e}", APPS[app].name));
+                self.notice = Some(Said::raw(self.failed.join("  ·  ")));
             }
         }
+        self.refresh_packs();
+        self.pump(ctx);
     }
 
     /// The user asked: download the new hub, verify its published checksum and swap it in place of this one.
@@ -700,7 +769,7 @@ impl Hub {
                 UpdMsg::Progress(done, total) => self.upd = Upd::Downloading(done, total),
                 UpdMsg::Done(Ok(path)) => {
                     // Nothing is running that the restart would cut short: start the new hub right away.
-                    if self.job.is_none() && !self.running {
+                    if self.jobs.is_empty() && self.queue.is_empty() && !self.running {
                         restart_into(&path);
                     }
                     self.upd = Upd::Restart(path);
@@ -1104,8 +1173,8 @@ impl Hub {
     /// Shows when two or more apps are missing (with one, its card has INSTALL), nothing is running and no search
     /// narrows what is on screen.
     fn install_all_button(&mut self, ui: &mut egui::Ui, t: &Tokens, heading: Rect) {
-        let missing = self.missing();
-        if missing.len() < 2 || self.job.is_some() || !self.queue.is_empty() || !self.query.trim().is_empty() {
+        let missing: Vec<usize> = self.missing().into_iter().filter(|&i| !self.busy(i)).collect();
+        if missing.len() < 2 || !self.query.trim().is_empty() {
             return;
         }
         let size = human_size(self.download_size(&missing));
@@ -1123,10 +1192,11 @@ impl Hub {
         let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), BAR_H), Sense::hover());
         let mut bar = ui.new_child(UiBuilder::new().max_rect(rect.shrink2(vec2(PAD, 0.0))).layout(Layout::left_to_right(Align::Center)));
         bar.spacing_mut().item_spacing.x = 12.0;
-        // UPDATE ALL shows only when two or more installed apps have an update (with one, its card has UPDATE)
-        let n_update = self.updatable().len();
-        let queued = !self.queue.is_empty() || self.job.as_ref().is_some_and(|j| !j.removing && self.status[j.app] == Some(Status::UpdateAvailable));
-        let mut go_update_all = false;
+        // UPDATE ALL shows only when two or more installed apps have an update (with one, its card has UPDATE) and
+        // are not in line already. CANCEL ALL shows while two or more downloads are running or waiting.
+        let n_update = self.updatable().into_iter().filter(|&i| !self.busy(i)).count();
+        let cancellable = self.pending_downloads() >= 2;
+        let (mut go_update_all, mut go_cancel_all) = (false, false);
         let before = (self.view, self.sort);
         bar.with_layout(Layout::right_to_left(Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = 8.0;
@@ -1139,7 +1209,13 @@ impl Hub {
                 ui.selectable_value(&mut self.sort, Sort::NameAsc, asc);
                 ui.selectable_value(&mut self.sort, Sort::NameDesc, desc);
             });
-            if n_update >= 2 && !queued && self.job.is_none() {
+            if cancellable {
+                ui.add_space(8.0);
+                if ui.add(egui::Button::new(RichText::new(tr("hub.cancel_all")).font(strong(12.5)))).clicked() {
+                    go_cancel_all = true;
+                }
+            }
+            if n_update >= 2 {
                 ui.add_space(8.0);
                 let label = trf("hub.update_all", &[("n", &n_update.to_string())]);
                 let b = egui::Button::new(RichText::new(label).font(strong(12.5)).color(t.invert_fg)).fill(t.invert_bg);
@@ -1155,6 +1231,9 @@ impl Hub {
         });
         if (self.view, self.sort) != before {
             save_view(self.view, self.sort);
+        }
+        if go_cancel_all {
+            self.cancel_all();
         }
         if go_update_all {
             let ctx = ui.ctx().clone();
@@ -1327,8 +1406,7 @@ impl Hub {
         let foot_y = inner.bottom() - 15.0;
         let button_h = 30.0;
         let ctx = ui.ctx().clone();
-        let working = self.job.as_ref().is_some_and(|j| j.app == i);
-        let busy_elsewhere = self.job.is_some() && !working;
+        let working = self.busy(i);
         // Where the engine comes from, in small print above the foot.
         let line = if working { self.job_line(i) } else { self.source_line(i) };
         if let Some((text, warn)) = line {
@@ -1352,13 +1430,13 @@ impl Hub {
         // the right edge of the room left for the engine text in the foot
         let mut actions_left: f32;
         if working {
-            let job = self.job.as_ref().expect("working implies a job");
-            let cancel_w = if job.removing { 0.0 } else { 70.0 };
+            // no job yet: the app is waiting for its turn, with an empty bar
+            let (removing, frac) = self.job(i).map_or((false, 0.0), |j| (j.removing, if j.total > 0 { (j.done as f32 / j.total as f32).clamp(0.0, 1.0) } else { 0.0 }));
+            let cancel_w = if removing { 0.0 } else { 70.0 };
             let bar = Rect::from_min_size(pos2(inner.left(), foot_y - 2.0), vec2(inner.width() - cancel_w, 4.0));
             p.rect_filled(bar, CornerRadius::same(2), t.chip);
-            let frac = if job.total > 0 { (job.done as f32 / job.total as f32).clamp(0.0, 1.0) } else { 0.0 };
             p.rect_filled(Rect::from_min_size(bar.min, vec2(bar.width() * frac, bar.height())), CornerRadius::same(2), accent);
-            if !job.removing {
+            if !removing {
                 let cancel_rect = Rect::from_min_size(pos2(inner.right() - cancel_w + 8.0, foot_y - button_h / 2.0), vec2(cancel_w - 8.0, button_h));
                 act_cancel = small_link(ui, &p, cancel_rect, "cancel", &tr("hub.cancel"), t.muted);
             }
@@ -1377,7 +1455,7 @@ impl Hub {
             }
             actions_left = open_rect.left() - 8.0;
             if managed {
-                if let Some(label) = self.fix_label(i).filter(|_| !busy_elsewhere) {
+                if let Some(label) = self.fix_label(i) {
                     let uw = pill_w(ui, &label);
                     let upd = Rect::from_min_size(pos2(actions_left - uw, open_rect.top()), vec2(uw, button_h));
                     if pill(ui, &p, t, upd, id("update"), &label, false, t.engine_ink, true).clicked() {
@@ -1400,7 +1478,7 @@ impl Hub {
                         self.confirm_remove = None;
                     }
                     handled = true;
-                } else if !busy_elsewhere && lift > 0.5 {
+                } else if lift > 0.5 {
                     let label = tr("hub.remove");
                     let w = ui.painter().layout_no_wrap(label.clone(), FontId::proportional(12.5), t.faint).size().x + 8.0;
                     let rm = Rect::from_min_size(pos2(inner.right() - w, corner_y - 10.0), vec2(w, 20.0));
@@ -1418,13 +1496,12 @@ impl Hub {
             let label = size.unwrap_or_else(|| if matches!(self.packs, Packs::Loading) { tr("hub.loading") } else { tr("hub.install") });
             let w = pill_w(ui, &label);
             let wide = Rect::from_min_size(pos2(inner.right() - w, foot_y - button_h / 2.0), vec2(w, button_h));
-            let r = pill(ui, &p, t, wide, id("install"), &label, true, t.invert_fg, !busy_elsewhere);
+            let r = pill(ui, &p, t, wide, id("install"), &label, true, t.invert_fg, true);
             let r = match &self.packs {
-                _ if busy_elsewhere => r.on_hover_text(tr("hub.busy")),
                 Packs::Failed(e) => r.on_hover_text(trf("hub.list_failed", &[("err", e)])),
                 _ => r,
             };
-            if !busy_elsewhere && r.clicked() {
+            if r.clicked() {
                 act_install = true;
             }
             actions_left = wide.left() - 8.0;
@@ -1441,18 +1518,32 @@ impl Hub {
         if actions_left > inner.left() + 40.0 {
             let (status, status_color) = self.status_text(t, i);
             let room = actions_left - inner.left();
-            let engine = app.engine.to_lowercase();
-            let eng = ui.painter().layout_no_wrap(engine.clone(), mono(12.0), t.engine_ink);
-            let ew = eng.size().x.min(room);
-            p.text(pos2(inner.left(), foot_y), Align2::LEFT_CENTER, fit(ui, &engine, mono(12.0), room), mono(12.0), t.engine_ink);
-            if room - ew > 50.0 {
+            // one name on the line of the actions; two are stacked around it
+            let mut names = vec![app.engine.to_lowercase()];
+            names.extend(self.second_engine(i).map(str::to_lowercase));
+            let step = 15.0;
+            let top = foot_y - step * (names.len() - 1) as f32 / 2.0;
+            let mut ew: f32 = 0.0;
+            for (n, name) in names.iter().enumerate() {
+                let width = ui.painter().layout_no_wrap(name.clone(), mono(12.0), t.engine_ink).size().x;
+                ew = ew.max(width.min(room));
+                p.text(pos2(inner.left(), top + step * n as f32), Align2::LEFT_CENTER, fit(ui, name, mono(12.0), room), mono(12.0), t.engine_ink);
+            }
+            if self.all_well(i) {
+                // ready: a ticked box beside each engine
+                if room - ew > 20.0 {
+                    for n in 0..names.len() {
+                        tick(&p, pos2(inner.left() + ew + 14.0, top + step * n as f32), status_color);
+                    }
+                }
+            } else if room - ew > 50.0 {
                 let st = fit(ui, &format!("· {status}"), FontId::proportional(12.5), room - ew - 8.0);
                 p.text(pos2(inner.left() + ew + 8.0, foot_y), Align2::LEFT_CENTER, st, FontId::proportional(12.5), status_color);
             }
         }
 
-        if act_cancel && let Some(job) = &self.job {
-            job.cancel.store(true, Ordering::Relaxed);
+        if act_cancel {
+            self.cancel_app(i);
         }
         if act_remove {
             self.confirm_remove = None;
@@ -1476,8 +1567,11 @@ impl Hub {
 
     /// The word and colour in the card's top-right corner.
     fn status_text(&self, t: &Tokens, i: usize) -> (String, Color32) {
-        if let Some(job) = self.job.as_ref().filter(|j| j.app == i) {
+        if let Some(job) = self.job(i) {
             return (tr(if job.removing { "hub.st_removing" } else { "hub.st_installing" }), t.accent_ink);
+        }
+        if self.queue.contains(&i) {
+            return (tr("hub.st_queued"), t.faint);
         }
         if self.found[i].is_some() {
             return match (&self.health[i], &self.status[i]) {
@@ -1492,7 +1586,10 @@ impl Hub {
 
     /// What a running install is doing, for the card's small print.
     fn job_line(&self, i: usize) -> Option<(String, bool)> {
-        let job = self.job.as_ref().filter(|j| j.app == i)?;
+        if self.queue.contains(&i) {
+            return Some((tr("hub.st_queued"), false));
+        }
+        let job = self.job(i)?;
         if job.removing {
             return Some((tr("hub.job_removing"), false));
         }
@@ -1507,28 +1604,46 @@ impl Hub {
         ))
     }
 
+    /// Installed, with nothing to repair or update and nothing being done to it.
+    fn all_well(&self, i: usize) -> bool {
+        self.found[i].is_some() && self.fix_label(i).is_none() && !self.busy(i)
+    }
+
+    /// The engine travelling inside this app, if the app shows it: always before it is there, and afterwards only if
+    /// the installed copy has it (a pack from before it was added has not).
+    fn second_engine(&self, i: usize) -> Option<&'static str> {
+        let name = APPS[i].with?;
+        let Some(exe) = &self.found[i] else { return Some(name) };
+        let folder = name.to_lowercase();
+        let cli = vf_core::platform::exe(&format!("{folder}-cli"));
+        exe.parent().is_some_and(|dir| dir.join(&folder).join(cli).is_file()).then_some(name)
+    }
+
     /// Small print about the engine: where it comes from now, or where it would come from. The bool marks a warning.
     fn source_line(&self, i: usize) -> Option<(String, bool)> {
         let app = &APPS[i];
         let engine = app.engine.to_owned();
+        // With two engines inside, the line says so instead of naming one of them; warnings still name theirs.
+        let two = self.second_engine(i).is_some();
+        let bundled = |key: &str, args: &[(&str, &str)]| if two { tr("hub.src_engines") } else { trf(key, args) };
         if let Some(have) = &self.installed[i] {
             return Some(match (&self.health[i], &have.engine) {
                 (Health::EngineMissing, _) => (trf("hub.src_not_found", &[("engine", &engine)]), true),
                 (Health::EngineUntested { found }, _) => (trf("hub.src_untested", &[("engine", &engine), ("found", &found.to_string())]), true),
-                (_, Some((EngineSource::Bundled, v))) => (trf("hub.src_bundled_v", &[("engine", &engine), ("v", &v.to_string())]), false),
+                (_, Some((EngineSource::Bundled, v))) => (bundled("hub.src_bundled_v", &[("engine", &engine), ("v", &v.to_string())]), false),
                 (_, Some((EngineSource::System { .. }, v))) => (trf("hub.src_uses_v", &[("engine", &engine), ("v", &v.to_string())]), false),
                 _ => return None,
             });
         }
         if self.found[i].is_some() {
-            return Some((trf("hub.src_bundled", &[("engine", &engine)]), false)); // from the full download
+            return Some((bundled("hub.src_bundled", &[("engine", &engine)]), false)); // from the full download
         }
         let Packs::Ready(l) = &self.packs else { return None };
         let pack = l.manifest.packs.iter().find(|p| p.id == app.id)?;
         let plan = l.plans.get(&pack.id)?;
         Some(match (&plan.engine, &pack.engine) {
             (Some(EngineSource::System { version }), _) => (trf("hub.src_will_use", &[("engine", &engine), ("version", &version.to_string())]), false),
-            (Some(EngineSource::Bundled), Some(spec)) => (trf("hub.src_includes", &[("engine", &engine), ("version", &spec.version.to_string())]), false),
+            (Some(EngineSource::Bundled), Some(spec)) => (bundled("hub.src_includes", &[("engine", &engine), ("version", &spec.version.to_string())]), false),
             _ => return None,
         })
     }
@@ -1568,12 +1683,11 @@ impl Hub {
             p.text(pos2(x, rect.center().y + 10.0), Align2::LEFT_CENTER, app.tagline(), FontId::proportional(12.5), t.muted);
 
             let (status, status_color) = self.status_text(t, i);
-            let working = self.job.as_ref().is_some_and(|j| j.app == i);
-            let busy_elsewhere = self.job.is_some() && !working;
+            let working = self.busy(i);
             let button = Rect::from_center_size(pos2(rect.right() - 18.0 - 40.0, rect.center().y), vec2(80.0, 30.0));
             // INSTALL is wider than OPEN and the REMOVE / UPDATE links sit left of OPEN: the columns of text (status,
             // engine) end where the actions begin, so they never run under them.
-            let links = ready && !working && self.installed[i].is_some() && !busy_elsewhere && rect.width() > 700.0;
+            let links = ready && !working && self.installed[i].is_some() && rect.width() > 700.0;
             let links_w = if !links {
                 0.0
             } else if self.confirm_remove == Some(i) {
@@ -1592,19 +1706,47 @@ impl Hub {
             let engine_x = status_x - 100.0;
             let text_end = rect.left() + 440.0;
             if engine_x > text_end {
-                p.text(pos2(engine_x, rect.center().y), Align2::LEFT_CENTER, app.engine.to_lowercase(), mono(12.0), t.engine_ink);
+                match self.second_engine(i) {
+                    Some(second) => {
+                        let a = p.text(pos2(engine_x, rect.center().y - 8.0), Align2::LEFT_CENTER, app.engine.to_lowercase(), mono(12.0), t.engine_ink);
+                        let b = p.text(pos2(engine_x, rect.center().y + 8.0), Align2::LEFT_CENTER, second.to_lowercase(), mono(12.0), t.engine_ink);
+                        if self.all_well(i) {
+                            let x = a.right().max(b.right()) + 12.0;
+                            tick(&p, pos2(x, a.center().y), status_color);
+                            tick(&p, pos2(x, b.center().y), status_color);
+                        }
+                    }
+                    None => {
+                        let a = p.text(pos2(engine_x, rect.center().y), Align2::LEFT_CENTER, app.engine.to_lowercase(), mono(12.0), t.engine_ink);
+                        if self.all_well(i) {
+                            tick(&p, pos2(a.right() + 12.0, a.center().y), status_color);
+                        }
+                    }
+                }
             }
-            if status_x > text_end {
+            // where the engines show their ticks, the word is not repeated
+            let ticked = engine_x > text_end && self.all_well(i);
+            // a waiting app says so beside its CANCEL, in words too long for this column
+            if status_x > text_end && !ticked && !self.queue.contains(&i) {
                 p.text(pos2(status_x, rect.center().y), Align2::LEFT_CENTER, status, FontId::proportional(12.5), status_color);
             }
             let ctx = ui.ctx().clone();
             let (mut act_install, mut act_remove, mut handled) = (false, false, false);
             if working {
                 let line = self.job_line(i).map(|(s, _)| s).unwrap_or_default();
-                p.text(pos2(button.right(), rect.center().y), Align2::RIGHT_CENTER, line, mono(10.5), t.engine_ink);
-                let r = ui.interact(button, ui.scope_id().with(("cancel-row", app.id)), Sense::click());
-                if !self.job.as_ref().is_some_and(|j| j.removing) && r.clicked() && let Some(job) = &self.job {
-                    job.cancel.store(true, Ordering::Relaxed);
+                let removing = self.job(i).is_some_and(|j| j.removing);
+                let text_right = if removing { button.right() } else { button.left() - 8.0 };
+                p.text(pos2(text_right, rect.center().y), Align2::RIGHT_CENTER, line, mono(10.5), t.engine_ink);
+                if !removing {
+                    let r = ui.interact(button, ui.scope_id().with(("cancel-row", app.id)), Sense::click());
+                    let color = if r.hovered() { t.ink_strong } else { t.muted };
+                    if r.hovered() {
+                        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                    }
+                    p.text(button.center(), Align2::CENTER_CENTER, tr("hub.cancel"), FontId::proportional(12.5), color);
+                    if r.clicked() {
+                        self.cancel_app(i);
+                    }
                 }
                 handled = true;
             } else if ready {
@@ -1654,10 +1796,10 @@ impl Hub {
                 }
                 .unwrap_or_else(|| tr("hub.install"));
                 let wide = Rect::from_min_max(pos2(rect.right() - PAD - 160.0, button.top()), pos2(rect.right() - PAD, button.bottom()));
-                let r = ui.interact(wide, ui.scope_id().with(("install-row", app.id)), if busy_elsewhere { Sense::hover() } else { Sense::click() });
+                let r = ui.interact(wide, ui.scope_id().with(("install-row", app.id)), Sense::click());
                 let _ = r;
-                let r = pill(ui, &p, t, wide, ui.scope_id().with(("install-pill", app.id)), &label, true, t.invert_fg, !busy_elsewhere);
-                act_install = !busy_elsewhere && r.clicked();
+                let r = pill(ui, &p, t, wide, ui.scope_id().with(("install-pill", app.id)), &label, true, t.invert_fg, true);
+                act_install = r.clicked();
                 handled = true;
             } else {
                 pill(ui, &p, t, button, ui.scope_id().with(("row-soon", app.id)), &tr("hub.soon"), false, t.faint, false);
@@ -1725,6 +1867,11 @@ fn load_packs(release: &update::Release) -> Result<Box<Loaded>, String> {
     Ok(Box::new(Loaded { release: release.clone(), sums, manifest, plans, system }))
 }
 
+/// How many of the `waiting` apps may start now, with `running` already going and a limit of `at_once` (0: none).
+fn free_places(running: usize, at_once: u8, waiting: usize) -> usize {
+    if at_once == 0 { waiting } else { waiting.min(usize::from(at_once).saturating_sub(running)) }
+}
+
 /// "50 MB" for a download, in the card's small print.
 fn mb(bytes: u64) -> String {
     format!("{} MB", (bytes as f64 / 1_048_576.0).round().max(1.0) as u64)
@@ -1762,12 +1909,78 @@ mod tests {
         let ctx = egui::Context::default();
         let mut hub = Hub::fresh(&ctx, std::env::temp_dir().join("swapcraft-hidden-test"));
         let (tx, rx) = mpsc::channel();
-        hub.job = Some(Job { app: 0, removing: true, update: false, rx, cancel: Arc::new(AtomicBool::new(false)), stage: "remove".into(), done: 0, total: 0 });
+        hub.jobs.push(Job { app: 0, removing: true, update: false, rx, cancel: Arc::new(AtomicBool::new(false)), stage: "remove".into(), done: 0, total: 0 });
         tx.send(JobMsg::Removed(Ok(()))).unwrap();
 
         eframe::App::logic(&mut hub, &ctx, &mut eframe::Frame::_new_kittest());
 
-        assert!(hub.job.is_none(), "the job is still waiting for the window to be shown");
+        assert!(hub.jobs.is_empty(), "the job is still waiting for the window to be shown");
+    }
+
+    #[test]
+    fn the_limit_says_how_many_start() {
+        assert_eq!(free_places(0, 1, 5), 1);
+        assert_eq!(free_places(1, 1, 5), 0);
+        assert_eq!(free_places(1, 3, 5), 2);
+        assert_eq!(free_places(3, 2, 5), 0, "lowering the limit leaves the running ones alone");
+        assert_eq!(free_places(0, 4, 2), 2);
+        assert_eq!(free_places(7, 0, 5), 5, "no limit");
+    }
+
+    /// A job that has not finished, its sender kept so the test can end it.
+    fn running(app: usize) -> (Job, mpsc::Sender<JobMsg>) {
+        let (tx, rx) = mpsc::channel();
+        (Job { app, removing: false, update: false, rx, cancel: Arc::new(AtomicBool::new(false)), stage: "app".into(), done: 0, total: 0 }, tx)
+    }
+
+    #[test]
+    fn a_failure_stops_only_its_own_app() {
+        let ctx = egui::Context::default();
+        let mut hub = Hub::fresh(&ctx, std::env::temp_dir().join("swapcraft-failure-test"));
+        let (first, tx_first) = running(0);
+        let (second, tx_second) = running(1);
+        hub.jobs = vec![first, second];
+        hub.queue = vec![2, 3];
+        tx_first.send(JobMsg::Installed(Err("disk full".into()))).unwrap();
+        hub.poll_job(&ctx);
+        assert_eq!(hub.jobs.iter().map(|j| j.app).collect::<Vec<_>>(), [1]);
+        assert_eq!(hub.queue, [2, 3], "the line goes on");
+        tx_second.send(JobMsg::Installed(Err("no network".into()))).unwrap();
+        hub.poll_job(&ctx);
+        assert_eq!(hub.failed, [format!("{}: disk full", APPS[0].name), format!("{}: no network", APPS[1].name)]);
+    }
+
+    #[test]
+    fn cancel_one_or_all() {
+        let ctx = egui::Context::default();
+        let mut hub = Hub::fresh(&ctx, std::env::temp_dir().join("swapcraft-cancel-test"));
+        let (first, _tx_first) = running(0);
+        let (second, _tx_second) = running(1);
+        let flags = [first.cancel.clone(), second.cancel.clone()];
+        hub.jobs = vec![first, second];
+        hub.queue = vec![2, 3];
+        assert_eq!(hub.pending_downloads(), 4);
+
+        hub.cancel_app(2);
+        assert_eq!(hub.queue, [3], "a waiting app just leaves the line");
+        hub.cancel_app(1);
+        assert!(flags[1].load(Ordering::Relaxed) && !flags[0].load(Ordering::Relaxed));
+
+        hub.cancel_all();
+        assert!(hub.queue.is_empty() && flags[0].load(Ordering::Relaxed));
+    }
+
+    #[test]
+    fn an_app_is_never_in_line_twice() {
+        let ctx = egui::Context::default();
+        let mut hub = Hub::fresh(&ctx, std::env::temp_dir().join("swapcraft-twice-test"));
+        // the list is still being read: everything waits
+        hub.packs = Packs::Loading;
+        let (job, _tx) = running(0);
+        hub.jobs = vec![job];
+        hub.enqueue(&ctx, &[0, 1, 1, 2]);
+        hub.enqueue(&ctx, &[2]);
+        assert_eq!(hub.queue, [1, 2]);
     }
 
     #[test]
@@ -1788,7 +2001,7 @@ mod tests {
         let done = || Ok(packs::Installed { id: APPS[0].id.into(), version: "1".into(), app_sha256: String::new(), engine: None });
         let mut run = |update: bool, result: Result<packs::Installed, String>| {
             let (tx, rx) = mpsc::channel();
-            hub.job = Some(Job { app: 0, removing: false, update, rx, cancel: Arc::new(AtomicBool::new(false)), stage: "app".into(), done: 0, total: 0 });
+            hub.jobs.push(Job { app: 0, removing: false, update, rx, cancel: Arc::new(AtomicBool::new(false)), stage: "app".into(), done: 0, total: 0 });
             tx.send(JobMsg::Installed(result)).unwrap();
             hub.poll_job(&ctx);
             std::mem::take(&mut hub.notes)
@@ -1801,7 +2014,7 @@ mod tests {
         assert_eq!(run(false, Err("disk full".into())), [(trf("hub.note_install_failed", &name), true)]);
         assert_eq!(run(false, Err("cancelled".into())), []);
         let (tx, rx) = mpsc::channel();
-        hub.job = Some(Job { app: 0, removing: true, update: false, rx, cancel: Arc::new(AtomicBool::new(false)), stage: "remove".into(), done: 0, total: 0 });
+        hub.jobs.push(Job { app: 0, removing: true, update: false, rx, cancel: Arc::new(AtomicBool::new(false)), stage: "remove".into(), done: 0, total: 0 });
         tx.send(JobMsg::Removed(Ok(()))).unwrap();
         hub.poll_job(&ctx);
         assert_eq!(hub.notes, [], "a removal says nothing");

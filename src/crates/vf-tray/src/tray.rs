@@ -1,6 +1,7 @@
 //! The tray icon and what happens when the queue changes: the edge glow, the tooltip, and one notification when a
 //! batch is over (click it to see the result in its folder).
 
+use crate::texts::t;
 use std::path::PathBuf;
 use std::sync::Mutex;
 
@@ -8,7 +9,7 @@ use windows::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
-use windows::core::{PCWSTR, w};
+use windows::core::{HSTRING, PCWSTR};
 
 use crate::watcher::{GlowCmd, Watcher};
 use crate::{aura, flyout, gfx, queue};
@@ -76,6 +77,7 @@ fn balloon(hwnd: HWND, title: &str, text: &str, target: Option<PathBuf>, error: 
 
 /// The queue changed (called on the window's thread): glow, tooltip, card, and the notification at the end.
 pub fn on_queue(hwnd: HWND) {
+    crate::texts::refresh();
     let u = WATCHER.lock().unwrap_or_else(|e| e.into_inner()).update(queue::counts(), &queue::snapshot(), flyout::is_visible());
     set_tip(hwnd, &u.tip);
     match u.glow {
@@ -112,8 +114,8 @@ pub fn on_tray(hwnd: HWND, lparam: LPARAM) {
 fn menu(hwnd: HWND) {
     unsafe {
         let Ok(m) = CreatePopupMenu() else { return };
-        let _ = AppendMenuW(m, MF_STRING, MENU_OPEN, w!("Mostra la coda"));
-        let _ = AppendMenuW(m, MF_STRING, MENU_QUIT, w!("Esci da SwapCraft"));
+        let _ = AppendMenuW(m, MF_STRING, MENU_OPEN, &HSTRING::from(t("tray.menu_queue")));
+        let _ = AppendMenuW(m, MF_STRING, MENU_QUIT, &HSTRING::from(t("tray.menu_quit")));
         let mut p = POINT::default();
         let _ = GetCursorPos(&mut p);
         let _ = SetForegroundWindow(hwnd); // so the menu closes when the person clicks elsewhere

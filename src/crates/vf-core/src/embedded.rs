@@ -214,6 +214,13 @@ fn to_pdf(att: &Attachment, tmp: &Path, n: usize, word_cli: &Path) -> Result<Pat
         _ => DECKCRAFT.find(),
     }
     .ok_or_else(|| "the engine for this kind of document was not found".to_owned())?;
+    // a workbook with several sheets: the plain conversion would append the active one only
+    if matches!(att.kind, Kind::Excel)
+        && input.extension().is_some_and(|e| e.eq_ignore_ascii_case("xlsx"))
+        && let Some(pdf) = crate::sheet::workbook_pdf(&cli, &input, &dir)?
+    {
+        return Ok(pdf);
+    }
     let out = dir.join("out.pdf");
     let mut cmd = std::process::Command::new(cli);
     cmd.arg("convert").arg(&input).arg(&out);

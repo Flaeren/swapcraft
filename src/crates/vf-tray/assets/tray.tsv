@@ -1,0 +1,41 @@
+key	en	it	es	fr	de
+tray.started	STARTED	AVVIATO	INICIADO	LANCÉ	GESTARTET
+tray.files_one	1 FILE	1 FILE	1 ARCHIVO	1 FICHIER	1 DATEI
+tray.files_many	{n} FILES	{n} FILE	{n} ARCHIVOS	{n} FICHIERS	{n} DATEIEN
+tray.none_1	NO	NESSUNA	NINGUNA	AUCUNE	KEINE
+tray.none_2	CONVERSION	CONVERSIONE	CONVERSIÓN	CONVERSION	UMWANDLUNG
+tray.engine_1	ENGINE NOT	MOTORE NON	MOTOR NO	MOTEUR NON	ENGINE NICHT
+tray.engine_2	INSTALLED	INSTALLATO	INSTALADO	INSTALLÉ	INSTALLIERT
+tray.pick_1	CHOOSE THE	SCEGLI IL	ELIGE EL	CHOISISSEZ	FORMAT
+tray.pick_2	FORMAT	FORMATO	FORMATO	LE FORMAT	WÄHLEN
+tray.drop_1	DROP HERE	LASCIA QUI PER	SUELTA PARA	DÉPOSEZ POUR	HIER ABLEGEN
+tray.drop_2	TO CONVERT	CONVERTIRE	CONVERTIR	CONVERTIR	ZUM WANDELN
+tray.how_merge	ONE OR MANY?	COME UNIRLI?	¿UNIRLOS?	LES RÉUNIR ?	ZUSAMMEN?
+tray.all_formats	ALL FORMATS	TUTTI I FORMATI	TODOS LOS FORMATOS	TOUS LES FORMATS	ALLE FORMATE
+tray.chip_started	started	avviato	iniciado	lancé	läuft
+tray.chip_missing	missing	manca	falta	absent	fehlt
+tray.more	More…	Altro…	Más…	Plus…	Mehr…
+tray.one_pdf	One PDF	PDF unico	Un solo PDF	Un seul PDF	Ein PDF
+tray.separate_pdfs	Many PDFs	PDF separati	Varios PDF	PDF séparés	Je ein PDF
+tray.empty	Nothing to do	Nessun lavoro	Sin tareas	Aucune tâche	Nichts zu tun
+tray.running_waiting	{running} running · {waiting} waiting	{running} in corso · {waiting} in coda	{running} en curso · {waiting} en cola	{running} en cours · {waiting} en attente	{running} laufen · {waiting} warten
+tray.running	{n} running	{n} in corso	{n} en curso	{n} en cours	{n} laufen
+tray.waiting	{n} waiting	{n} in coda	{n} en cola	{n} en attente	{n} warten
+tray.done_errors	Done, with errors	Finito, con errori	Terminado, con errores	Terminé, avec des erreurs	Fertig, mit Fehlern
+tray.all_done	All done	Tutto fatto	Todo listo	Tout est fait	Alles erledigt
+tray.open_app	Open SwapCraft	Apri SwapCraft	Abrir SwapCraft	Ouvrir SwapCraft	SwapCraft öffnen
+tray.clear	Clear	Svuota	Vaciar	Vider	Leeren
+tray.cancel_all	Cancel all	Annulla tutto	Cancelar todo	Tout annuler	Alle stoppen
+tray.drag_hint	Drag a file to the edge of the screen.	Trascina un file sul bordo dello schermo.	Arrastra un archivo al borde de la pantalla.	Faites glisser un fichier au bord de l'écran.	Ziehe eine Datei an den Bildschirmrand.
+tray.st_running	running	in corso	en curso	en cours	läuft
+tray.st_waiting	waiting	in coda	en cola	en attente	wartet
+tray.st_done	done	fatto	hecho	fait	fertig
+tray.st_failed	error	errore	error	erreur	Fehler
+tray.st_cancelled	cancelled	annullato	cancelado	annulé	abgebrochen
+tray.no_route	This format is not available for the file.	Questo formato non è disponibile per il file.	Este formato no está disponible para el archivo.	Ce format n'est pas disponible pour ce fichier.	Dieses Format ist für die Datei nicht verfügbar.
+tray.not_merged	{n} of {files} files not merged ({why}): {path}	{n} su {files} file non uniti ({why}): {path}	{n} de {files} archivos sin unir ({why}): {path}	{n} fichiers sur {files} non réunis ({why}) : {path}	{n} von {files} Dateien nicht zusammengefügt ({why}): {path}
+tray.failed_title	Conversion failed	Conversione non riuscita	La conversión ha fallado	La conversion a échoué	Umwandlung fehlgeschlagen
+tray.ready_one	{name} is ready. Click to see it in its folder.	{name} è pronto. Clicca per vederlo nella cartella.	{name} está listo. Haz clic para verlo en su carpeta.	{name} est prêt. Cliquez pour le voir dans son dossier.	{name} ist fertig. Klicken, um die Datei im Ordner zu sehen.
+tray.ready_many	{n} files converted. Click to see them in the folder.	{n} file convertiti. Clicca per vederli nella cartella.	{n} archivos convertidos. Haz clic para verlos en la carpeta.	{n} fichiers convertis. Cliquez pour les voir dans le dossier.	{n} Dateien umgewandelt. Klicken, um sie im Ordner zu sehen.
+tray.menu_queue	Show the queue	Mostra la coda	Mostrar la cola	Afficher la file	Warteschlange zeigen
+tray.menu_quit	Quit SwapCraft	Esci da SwapCraft	Salir de SwapCraft	Quitter SwapCraft	SwapCraft beenden

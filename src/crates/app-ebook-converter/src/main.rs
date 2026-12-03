@@ -20,6 +20,7 @@ static CONFIG: Config = Config {
         FormatDef { ext: "pdf", label: "PDF", args: &[] },
         FormatDef { ext: "docx", label: "Word (DOCX)", args: &[] },
     ],
+    same_type: None,
     quality: None,
     runner: Some(vf_core::ebook::convert),
     options: &[],

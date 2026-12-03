@@ -11,6 +11,7 @@ static CONFIG: Config = Config {
     exts: &["docx", "doc", "rtf", "odt"],
     out_ext: "pdf",
     formats: &[],
+    same_type: None,
     quality: None,
     runner: None,
     options: &[

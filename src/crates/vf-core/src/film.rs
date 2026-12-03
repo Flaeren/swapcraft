@@ -32,6 +32,24 @@ pub fn export_params(args: &[String]) -> Result<Map<String, Value>, String> {
     Ok(map)
 }
 
+/// A GIF keeps every frame as a whole picture: at the video's own size a clip of a few seconds weighs tens of
+/// megabytes. Its longer side is brought down to this, at this many frames a second.
+const GIF_SIDE: f64 = 640.0;
+const GIF_FPS: f64 = 12.0;
+
+/// Sets the size and frame rate of a GIF, unless the caller chose them; a smaller `scale` already asked for stays.
+fn fit_gif(params: &mut Map<String, Value>, probed: Option<&Value>) {
+    if params.contains_key("width") || params.contains_key("height") {
+        return;
+    }
+    let side = probed.and_then(|v| v["video"]["width"].as_f64().zip(v["video"]["height"].as_f64())).map(|(w, h)| w.max(h));
+    if let Some(side) = side.filter(|s| *s > GIF_SIDE) {
+        let asked = params.get("scale").and_then(Value::as_f64).unwrap_or(1.0);
+        params.insert("scale".to_owned(), json!(asked.min(GIF_SIDE / side)));
+    }
+    params.entry("fps").or_insert(json!(GIF_FPS));
+}
+
 /// The three-line script: import, sequence from the imported item, export and wait.
 pub fn script(src: &Path, target: &Path, params: Map<String, Value>) -> String {
     let mut export = params;
@@ -89,8 +107,11 @@ const AUDIO_ONLY: &[&str] = &["wav", "mp3", "m4a", "aac", "flac", "aiff"];
 
 /// Converts one video (or takes the sound of it) into `spec.out_ext`, into `out_dir`.
 pub fn convert(spec: &Spec, src: &Path, out_dir: &Path) -> Result<PathBuf, String> {
-    let params = export_params(&spec.extra_args)?;
+    let mut params = export_params(&spec.extra_args)?;
     let probed = probe(&spec.cli, src);
+    if spec.out_ext == "gif" {
+        fit_gif(&mut params, probed.as_ref());
+    }
     let audio_only = AUDIO_ONLY.contains(&spec.out_ext.as_str());
     // FilmCraft would write a silent file for a clip with no sound; say so instead.
     if audio_only && probed.as_ref().and_then(has_audio) == Some(false) {
@@ -159,6 +180,29 @@ mod tests {
         assert_eq!(m["audio"], false);
         assert!(export_params(&["nonsense".into()]).is_err());
         assert!(export_params(&["=x".into()]).is_err());
+    }
+
+    #[test]
+    fn a_gif_is_brought_to_a_size_a_gif_can_carry() {
+        let full_hd = json!({"video": {"width": 1920, "height": 1080}});
+        let mut p = export_params(&["format=gif".into()]).unwrap();
+        fit_gif(&mut p, Some(&full_hd));
+        assert!((p["scale"].as_f64().unwrap() - 1.0 / 3.0).abs() < 1e-9);
+        assert_eq!(p["fps"], 12.0);
+        // "half size" asked for is still bigger than the cap; a smaller one is kept
+        let mut p = export_params(&["scale=0.5".into()]).unwrap();
+        fit_gif(&mut p, Some(&full_hd));
+        assert!(p["scale"].as_f64().unwrap() < 0.34);
+        let mut p = export_params(&["scale=0.25".into(), "fps=24".into()]).unwrap();
+        fit_gif(&mut p, Some(&full_hd));
+        assert_eq!((p["scale"].as_f64(), p["fps"].as_i64()), (Some(0.25), Some(24)));
+        // a small video is not enlarged, and one that cannot be probed keeps its size
+        let mut p = Map::new();
+        fit_gif(&mut p, Some(&json!({"video": {"width": 320, "height": 240}})));
+        assert!(!p.contains_key("scale"));
+        let mut p = Map::new();
+        fit_gif(&mut p, None);
+        assert!(!p.contains_key("scale"));
     }
 
     #[test]

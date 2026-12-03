@@ -30,7 +30,7 @@ use x11rb::protocol::xproto::*;
 use x11rb::rust_connection::RustConnection;
 use x11rb::wrapper::ConnectionExt as _;
 
-use crate::bar_view::{MISSING, View, render};
+use crate::bar_view::{View, missing_word, render};
 use crate::card_view::{self, BTN_CANCEL, BTN_CLEAR, BTN_OPEN};
 use crate::draw::{self, Mon, Rect};
 use crate::glow::{Glow, Tick};
@@ -394,6 +394,7 @@ impl App {
     }
 
     fn show_bar(&mut self) {
+        crate::texts::refresh();
         let (px, py, _) = self.pointer().unwrap_or((0, 0, false));
         let mon = self.monitor_at(px, py);
         let known = !self.sel_exts.is_empty();
@@ -781,6 +782,7 @@ impl App {
     }
 
     fn toggle_card(&mut self) {
+        crate::texts::refresh();
         if self.card_open {
             self.close_card();
         } else {
@@ -1257,8 +1259,8 @@ pub fn selftest(file: &str, to_id: &str, via_xdnd: bool) -> Result<(), String> {
     Ok(())
 }
 
-pub fn first_missing_text() -> &'static str {
-    MISSING
+pub fn first_missing_text() -> String {
+    missing_word()
 }
 
 #[cfg(test)]

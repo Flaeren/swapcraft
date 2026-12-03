@@ -424,6 +424,29 @@ pub fn fetch_text(url: &str) -> Result<String, String> {
         .map_err(http_error)
 }
 
+/// The most downloads the hub offers to run at once, short of "no limit".
+pub const MAX_AT_ONCE: u8 = 4;
+
+/// How many apps the hub installs or updates at once: 1 to [`MAX_AT_ONCE`], or 0 for no limit. One unless the user
+/// chose otherwise.
+pub fn at_once() -> u8 {
+    parse_at_once(crate::platform::data_file("downloads.txt").and_then(|p| fs::read_to_string(p).ok()).as_deref())
+}
+
+pub fn set_at_once(n: u8) {
+    if let Some(path) = crate::platform::data_file("downloads.txt") {
+        if let Some(dir) = path.parent() {
+            let _ = fs::create_dir_all(dir);
+        }
+        let _ = fs::write(path, format!("{n}\n"));
+    }
+}
+
+/// A missing or unreadable file means one; a number above the choices counts as the highest.
+fn parse_at_once(saved: Option<&str>) -> u8 {
+    saved.and_then(|s| s.trim().parse::<u8>().ok()).map_or(1, |n| n.min(MAX_AT_ONCE))
+}
+
 /// Downloads one release file into `dest_dir`, checks it against `expected` (a lower-case SHA-256) and only then
 /// gives it its final name. A file that does not match, or a cancelled download, leaves nothing behind.
 pub fn fetch_verified(zip: &Asset, expected: &str, dest_dir: &Path, progress: &dyn Fn(u64, u64), cancel: &AtomicBool) -> Result<PathBuf, String> {
@@ -489,6 +512,15 @@ mod tests {
         {"name": "SHA256SUMS.txt", "browser_download_url": "https://example.test/s.txt", "size": 120}
       ]
     }"#;
+
+    #[test]
+    fn the_number_of_downloads_at_once_is_read_safely() {
+        assert_eq!(parse_at_once(None), 1);
+        assert_eq!(parse_at_once(Some("nonsense")), 1);
+        assert_eq!(parse_at_once(Some("3\n")), 3);
+        assert_eq!(parse_at_once(Some("0")), 0, "no limit");
+        assert_eq!(parse_at_once(Some("9")), MAX_AT_ONCE);
+    }
 
     #[test]
     fn versions_compare_by_number_not_text() {

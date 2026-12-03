@@ -47,6 +47,11 @@ impl Mode {
     }
 }
 
+/// A format as the menu names it: only "Text" is a word, the rest are names.
+fn format_name(label: &str) -> String {
+    if label == "Text (.txt)" { vf_core::routes::shown_label(label) } else { label.to_owned() }
+}
+
 /// The formats "convert" offers, by label.
 const FORMATS: [(&str, bool); 7] =
     [("Word (.docx)", false), ("PowerPoint (.pptx)", false), ("HTML (.html)", false), ("RTF (.rtf)", false), ("Text (.txt)", false), ("PNG", true), ("JPEG", true)];
@@ -230,9 +235,9 @@ impl PdfTools {
             Mode::Convert => {
                 ui.horizontal(|ui| {
                     ui.label(t("app.format"));
-                    egui::ComboBox::from_id_salt("format").selected_text(FORMATS[self.format].0).show_ui(ui, |ui| {
+                    egui::ComboBox::from_id_salt("format").selected_text(format_name(FORMATS[self.format].0)).show_ui(ui, |ui| {
                         for (i, (label, _)) in FORMATS.iter().enumerate() {
-                            ui.selectable_value(&mut self.format, i, *label);
+                            ui.selectable_value(&mut self.format, i, format_name(label));
                         }
                     });
                     if FORMATS[self.format].1 {

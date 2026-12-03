@@ -22,6 +22,7 @@ static CONFIG: Config = Config {
         FormatDef { ext: "tga", label: "TGA", args: &[] },
         FormatDef { ext: "psd", label: "PSD (Photoshop)", args: &[] },
     ],
+    same_type: None,
     quality: Some(QualityDef { arg: "--quality", default: 90, exts: &["jpg", "webp"] }),
     runner: None,
     options: &[],

@@ -156,6 +156,7 @@ fn ensure_window() -> HWND {
 
 /// Opens (or closes) the card on the monitor the cursor is on.
 pub fn toggle() {
+    crate::texts::refresh();
     if is_visible() {
         hide();
         return;

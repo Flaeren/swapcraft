@@ -11,6 +11,7 @@ static CONFIG: Config = Config {
     exts: &["pptx", "deckcraft"],
     out_ext: "pdf",
     formats: &[],
+    same_type: None,
     quality: None,
     runner: None,
     options: &[],

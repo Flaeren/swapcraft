@@ -2,6 +2,7 @@
 //! same route table the hub, the command line and the right-click menu use (`vf_core::routes`), so the bar can
 //! never offer a conversion the rest of SwapCraft would not do, nor the format a file already has.
 
+use crate::texts::t;
 use std::path::PathBuf;
 
 use vf_core::routes;
@@ -30,7 +31,9 @@ pub struct Offer {
 /// Slots shown before "More" takes over.
 const SHOWN: usize = 3;
 
-pub const MORE_LABEL: &str = "Altro\u{2026}";
+pub fn more_label() -> String {
+    t("tray.more")
+}
 
 impl Offer {
     pub fn is_empty(&self) -> bool {
@@ -82,8 +85,8 @@ impl Offer {
         }
         .filter(|s| s.id == "pdf" && s.available)?;
         Some(vec![
-            Slot { id: MERGE_ID.to_owned(), label: "PDF unico".to_owned(), ext: String::new(), available: true },
-            Slot { id: pdf.id.clone(), label: "PDF separati".to_owned(), ext: String::new(), available: true },
+            Slot { id: MERGE_ID.to_owned(), label: t("tray.one_pdf"), ext: String::new(), available: true },
+            Slot { id: pdf.id.clone(), label: t("tray.separate_pdfs"), ext: String::new(), available: true },
         ])
     }
 }
@@ -122,7 +125,7 @@ pub fn offer(exts: &[String]) -> Offer {
     let more = slots.split_off(SHOWN);
     // "More" itself is open as long as one of the formats behind it can be made
     let available = more.iter().any(|s| s.available);
-    slots.push(Slot { id: String::new(), label: MORE_LABEL.to_owned(), ext: String::new(), available });
+    slots.push(Slot { id: String::new(), label: more_label(), ext: String::new(), available });
     Offer { slots, more }
 }
 
@@ -131,7 +134,7 @@ pub fn offer(exts: &[String]) -> Offer {
 /// soon as the cursor enters the bar, before anything can be dropped.
 pub fn generic() -> Offer {
     let slot = |id: &str, label: &str| Slot { id: id.to_owned(), label: label.to_owned(), ext: id.to_owned(), available: true };
-    Offer { slots: vec![slot("pdf", "PDF"), slot("docx", "Word (DOCX)"), slot("png", "PNG"), slot("txt", "Text (TXT)")], more: Vec::new() }
+    Offer { slots: vec![slot("pdf", "PDF"), slot("docx", "Word (DOCX)"), slot("png", "PNG"), slot("txt", &routes::shown_label("Text (TXT)"))], more: Vec::new() }
 }
 
 #[cfg(test)]
@@ -163,7 +166,7 @@ mod tests {
     fn a_picture_gets_three_formats_and_more() {
         let o = offer(&["png".to_owned()]);
         assert_eq!(o.slots.len(), 4, "{o:?}");
-        assert_eq!(o.slots[3].label, MORE_LABEL);
+        assert_eq!(o.slots[3].label, more_label());
         assert!(o.is_more_slot(3) && !o.is_more_slot(2));
         assert!(!o.more.is_empty());
         let all: Vec<&Slot> = o.slots.iter().chain(&o.more).collect();
@@ -178,7 +181,7 @@ mod tests {
     #[test]
     fn a_format_without_its_engine_cannot_be_picked() {
         let slot = |id: &str, available: bool| Slot { id: id.to_owned(), label: id.to_uppercase(), ext: id.to_owned(), available };
-        let o = Offer { slots: vec![slot("pdf", false), slot("docx", true), Slot { id: String::new(), label: MORE_LABEL.to_owned(), ext: String::new(), available: true }], more: vec![slot("txt", false), slot("html", true)] };
+        let o = Offer { slots: vec![slot("pdf", false), slot("docx", true), Slot { id: String::new(), label: more_label(), ext: String::new(), available: true }], more: vec![slot("txt", false), slot("html", true)] };
         assert!(o.pick(0).is_none(), "PDF needs an engine this PC lacks");
         assert_eq!(o.pick(1).map(|s| s.id.as_str()), Some("docx"));
         assert!(o.pick(CHIP_BASE).is_none());

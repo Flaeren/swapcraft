@@ -16,6 +16,7 @@ static CONFIG: Config = Config {
         FormatDef { ext: "xlsx", label: "Excel (XLSX)", args: &[] },
         FormatDef { ext: "csv", label: "CSV · one file per sheet", args: &[] },
     ],
+    same_type: None,
     quality: None,
     runner: Some(vf_core::sheet::convert),
     options: &[],
