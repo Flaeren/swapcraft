@@ -4,17 +4,29 @@ All notable changes to SwapCraft (formerly voidflare) are listed here. The forma
 
 ## [Unreleased]
 
+## [0.9.3] - 2026-12-03
+
 ### Added
 
 - **Simultaneous downloads.** In the settings you choose how many apps are installed or updated at once: 1 (the default) to 4, or no limit. The others wait their turn, each with its own Cancel, and "Cancel all" stops every download. INSTALL and UPDATE can be pressed while another download is running.
 
 ### Changed
 
+- **New settings screen**, in groups with switches.
+- The cards of the E-book Converter and the Mail Converter name their second engine.
+- GIFs made from a video are at most 640 pixels on the long side, at 12 frames per second, so they weigh a fraction of what they did.
+- The Video Converter no longer preselects ProRes for an MP4 you want to keep as an MP4: the file grew many times over.
+- Error messages say in plain words what is wrong (an empty file, a password, a damaged file), in your language, in the hub and the apps.
 - A download that fails or is cancelled now stops only that app: the others in line go on.
+- Newer ArtCraft engines: WordCraft 0.19.1, GridCraft 0.20.0, DeckCraft 0.20.0, PdfCraft 0.23.2, SoundCraft 0.21.0, FilmCraft 0.21.0, MailCraft 0.16.0, VectorCraft 0.25.2.
 
 ### Fixed
 
+- A workbook with several sheets becomes a PDF with all of them, not only the active one; Numbers files and Excel files embedded in Word documents too.
+- A CSV turned into PDF no longer shows `#######` for dates, or long numbers rounded or in powers of ten.
+- The drop bar did not appear when you dragged from a File Explorer window that was not the active one.
 - The drop bar, its queue card, tray menu and notifications were in Italian for everyone: they now follow the language chosen in SwapCraft (English, Italian, Spanish, French, German).
+- Format names in the apps' menus that stayed in English are translated.
 
 ## [0.9.2] - 2026-11-29
 

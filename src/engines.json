@@ -5,72 +5,72 @@
       "name": "wordcraft",
       "app": "word-to-pdf",
       "repo": "storytold/wordcraft",
-      "tag": "v0.18.1",
-      "asset": "wordcraft-0.18.1-windows-x64-portable.zip",
-      "sha256": "257f670514057cb14967b88c85ac82d165da43ee7671e185acead61420af0389",
+      "tag": "v0.19.1",
+      "asset": "wordcraft-0.19.1-windows-x64-portable.zip",
+      "sha256": "15156fb90ad8d1fee5ba154ff87a76e9c85ebe0d013ffadb6e5ff776ec1ae8f2",
       "license": "MIT OR Apache-2.0",
       "also": [
         "ebook-converter",
         "mail-converter"
       ],
       "linux": {
-        "asset": "wordcraft-0.18.1-linux-x86_64.tar.gz",
-        "sha256": "312a057d46dd80597c12dccfd1097ce25edea40baaaeb50bcb6f01ac1aebadb5"
+        "asset": "wordcraft-0.19.1-linux-x86_64.tar.gz",
+        "sha256": "ec8d8cc2b9204ac03d1380cec910defdf2e8850d93e9b87d6184eafef61968b4"
       },
       "macos": {
-        "asset": "wordcraft-cli-0.18.1-macos-universal.zip",
-        "sha256": "34397cf6fcf73ee8ae8d53cab08fbdfc213262dbb6753c2965ebb7cde37b8616"
+        "asset": "wordcraft-cli-0.19.1-macos-universal.zip",
+        "sha256": "f008db7e1dd3f81a4f9ba65d34358ed4da8e30ebf9191258bef3f7be2cc32c53"
       }
     },
     {
       "name": "gridcraft",
       "app": "excel-to-pdf",
       "repo": "storytold/gridcraft",
-      "tag": "v0.19.1",
-      "asset": "gridcraft-0.19.1-windows-x64-portable.zip",
-      "sha256": "0b4bf8535f4904fac654326a360ff6d74ea6f4d184a8257c106388fafe74c9ac",
+      "tag": "v0.20.0",
+      "asset": "gridcraft-0.20.0-windows-x64-portable.zip",
+      "sha256": "947fc02b71b3b9a7ee69fa4e3f3c769427349f2e2da588a2c06bf471021563ca",
       "license": "MIT OR Apache-2.0",
       "linux": {
-        "asset": "gridcraft-0.19.1-linux-x86_64.tar.gz",
-        "sha256": "8d97bba2d5bb00fd69ed55064852c1fd914de40d5ecd55ca01c8df81b828946d"
+        "asset": "gridcraft-0.20.0-linux-x86_64.tar.gz",
+        "sha256": "c990bb81168d50382ac5194b09cb93db4cd37a21ccd517c190f5557f57233165"
       },
       "macos": {
-        "asset": "gridcraft-cli-0.19.1-macos-universal.zip",
-        "sha256": "7c2895ebad0bbd92b65c622ba7e22ada56e0498065dfdbd433111ba1e225eb8a"
+        "asset": "gridcraft-cli-0.20.0-macos-universal.zip",
+        "sha256": "bc35bdc767ee4e058688d4c96b70946163bfb2ed5aea009af6d9521d2b14f9cd"
       }
     },
     {
       "name": "deckcraft",
       "app": "slides-to-pdf",
       "repo": "storytold/deckcraft",
-      "tag": "v0.18.1",
-      "asset": "deckcraft-0.18.1-windows-x64-portable.zip",
-      "sha256": "6df6f60b2182065c427fe4c3fe1b5d74b92706b238c6f35f3f91e5f359042e99",
+      "tag": "v0.20.0",
+      "asset": "deckcraft-0.20.0-windows-x64-portable.zip",
+      "sha256": "742230a2cc80460cac8346d91454e80bdde6b3d722055a517cf61ab8aa9e14b5",
       "license": "MIT OR Apache-2.0",
       "linux": {
-        "asset": "deckcraft-0.18.1-linux-x86_64.tar.gz",
-        "sha256": "5bae7d5566638624411ef968f2532ab3358dc280884144583e497c5631db8a26"
+        "asset": "deckcraft-0.20.0-linux-x86_64.tar.gz",
+        "sha256": "3ba276cb994b598aa20dfc3d32aaa39a025deeac59aeaba2c55c120b07d920c8"
       },
       "macos": {
-        "asset": "deckcraft-cli-0.18.1-macos-universal.zip",
-        "sha256": "10992f73c88a4c0361dd0fec3a4d7490731ffb3ea9658ee2274b396e3341af00"
+        "asset": "deckcraft-cli-0.20.0-macos-universal.zip",
+        "sha256": "bf4bbf5e44cc6f764c6ef8b6c1aad1479e7ea10871177b0aee752aeeec567dc0"
       }
     },
     {
       "name": "pdfcraft",
       "app": "pdf-tools",
       "repo": "storytold/pdfcraft",
-      "tag": "v0.22.0",
-      "asset": "pdfcraft-0.22.0-windows-x64-portable.zip",
-      "sha256": "193394d15b923510e917912c0142b38119a8d4369b30693d97ef086444e9e314",
+      "tag": "v0.23.2",
+      "asset": "pdfcraft-0.23.2-windows-x64-portable.zip",
+      "sha256": "8ff837be2c27953da6e22eea943915e491352eb0c7e70440850d88712ab17f4d",
       "license": "MIT OR Apache-2.0",
       "linux": {
-        "asset": "pdfcraft-0.22.0-linux-x86_64.tar.gz",
-        "sha256": "a8993f9ee96e87accecf90af4226ff60a84b9e1787ae9fd8fa48ffe1396bc35e"
+        "asset": "pdfcraft-0.23.2-linux-x86_64.tar.gz",
+        "sha256": "82285d45bd9ca450ac4531328d45bb25f1a6063ce9a8ef3e80ca76578ea4857e"
       },
       "macos": {
-        "asset": "pdfcraft-cli-0.22.0-macos-universal.zip",
-        "sha256": "d9b8a88070895e6d5ccf3cc53d1de353622b60bd8af993e1c3959b4be1caf0da",
+        "asset": "pdfcraft-cli-0.23.2-macos-universal.zip",
+        "sha256": "f071830bfe1db6511787296131abba08a6ba450a1871da2c10fe7b6377141bf4",
         "data_from_linux": true
       }
     },
@@ -95,34 +95,34 @@
       "name": "soundcraft",
       "app": "audio-converter",
       "repo": "storytold/soundcraft",
-      "tag": "v0.20.1",
-      "asset": "soundcraft-0.20.1-windows-x64-portable.zip",
-      "sha256": "9769223e26f727866b249fc5176caa8b3791a98c7d89e901b78f5f48aff03b82",
+      "tag": "v0.21.0",
+      "asset": "soundcraft-0.21.0-windows-x64-portable.zip",
+      "sha256": "52d35b6977e48404110b3a70f5b817191543d51906da609e12940d0abd89ae90",
       "license": "MIT OR Apache-2.0",
       "linux": {
-        "asset": "soundcraft-0.20.1-linux-x86_64.tar.gz",
-        "sha256": "caefcf85c4f1138717d592d31ce5be07f2fca616ec36d63fac6760cdefbe28a9"
+        "asset": "soundcraft-0.21.0-linux-x86_64.tar.gz",
+        "sha256": "865c004305f8704fc5568b94a28db6f6ce5c2809a0a3ce34a02f62c07fdacf98"
       },
       "macos": {
-        "asset": "soundcraft-cli-0.20.1-macos-universal.zip",
-        "sha256": "866fcbfe32179e6652159385b4f676ba756e1cadb88fac3e9173e9643f763b51"
+        "asset": "soundcraft-cli-0.21.0-macos-universal.zip",
+        "sha256": "8f765ae92917254b5231d75e89acf903f7258f23d1604305385fbe93efcdb6a7"
       }
     },
     {
       "name": "filmcraft",
       "app": "video-converter",
       "repo": "storytold/filmcraft",
-      "tag": "v0.20.1",
-      "asset": "filmcraft-0.20.1-windows-x64-portable.zip",
-      "sha256": "bfb00e2089df5f13e6f76aab117a4572a8d005d009c5818989688b140a502710",
+      "tag": "v0.21.0",
+      "asset": "filmcraft-0.21.0-windows-x64-portable.zip",
+      "sha256": "59aa7c7f8e4ad2bb14ce58622b4d22d7ed0142172c5597a6a3f81f6eb20862da",
       "license": "MIT OR Apache-2.0",
       "linux": {
-        "asset": "filmcraft-0.20.1-linux-x86_64.tar.gz",
-        "sha256": "3e4fea3cb8d473e68f189a0a8792ba46160fab507adab3ab8920073fd41f24fa"
+        "asset": "filmcraft-0.21.0-linux-x86_64.tar.gz",
+        "sha256": "4023f8c864ee2bf9b66319cd5b6e719e66c5f49b892720ae78bf62253af8d39d"
       },
       "macos": {
-        "asset": "filmcraft-cli-0.20.1-macos-universal.zip",
-        "sha256": "1651d9defb54f853cbd69016428bb9f72a7bf26d56e4755b8e2a79535fd0ac82"
+        "asset": "filmcraft-cli-0.21.0-macos-universal.zip",
+        "sha256": "edabb29c2e2ff310e34fde6507283d2f56bda784231ac487719c2f755bfe0085"
       }
     },
     {
@@ -131,17 +131,17 @@
       "inside_app": true,
       "_inside_app": "Not an ArtCraft engine and not a pack of its own: it travels inside the Mail Converter app ZIP (the app's pack engine is WordCraft, shared with Word to PDF). Mail Converter uses it only to open .pst files.",
       "repo": "UCS-Care-Group/mailcraft",
-      "tag": "v0.15.0",
-      "asset": "mailcraft-0.15.0-windows-x64-portable.zip",
-      "sha256": "ec35033ade6ecb139c443b3740618a4f5fb055ca6b1aeb009085d21721bff820",
+      "tag": "v0.16.0",
+      "asset": "mailcraft-0.16.0-windows-x64-portable.zip",
+      "sha256": "74a45ce27e63a36b07e5279e29898914e7b0fb42e92cb1af6c043d793882f8af",
       "license": "MIT OR Apache-2.0",
       "linux": {
-        "asset": "mailcraft-0.15.0-linux-x86_64.tar.gz",
-        "sha256": "d9f9321d6dfe636fb7ad0758517311a416e8906d370d4fbbdefb0cd268fd5081"
+        "asset": "mailcraft-0.16.0-linux-x86_64.tar.gz",
+        "sha256": "7b2b686ee9277773af6006b86f31cec7370cb93315b080ebf677f4f346fd1695"
       },
       "macos": {
-        "asset": "mailcraft-cli-0.15.0-macos-universal.zip",
-        "sha256": "8a3c98ce3fc7ef44c7e479b45729011c168714c5eecd85eeeeea3da71c383a12"
+        "asset": "mailcraft-cli-0.16.0-macos-universal.zip",
+        "sha256": "a9f3f906b3696cd0d17b60b049e9cdf6df56a37c619ebdf00b8d59b9598fb6cd"
       }
     },
     {
@@ -150,17 +150,17 @@
       "inside_app": true,
       "_inside_app": "Travels inside the E-book Converter ZIP (the app's pack engine is WordCraft). Used only for EPUB pages that are SVG drawings.",
       "repo": "storytold/vectorcraft",
-      "tag": "v0.24.1",
-      "asset": "vectorcraft-0.24.1-windows-x64-portable.zip",
-      "sha256": "589d1c9c7090a05a033462af04042ee0a9dd3a188d7440a9f965799d2d66161d",
+      "tag": "v0.25.2",
+      "asset": "vectorcraft-0.25.2-windows-x64-portable.zip",
+      "sha256": "f54a1d01ec29655173078e9632f239d7349ba5a1965531bb2ed06c0e414486fe",
       "license": "MIT OR Apache-2.0",
       "linux": {
-        "asset": "vectorcraft-0.24.1-linux-x86_64.tar.gz",
-        "sha256": "a090514252fde145495ac6fc65d6ff1311d698998e57ba434d5d0896c3d1fbfa"
+        "asset": "vectorcraft-0.25.2-linux-x86_64.tar.gz",
+        "sha256": "41d607979bdbe012f8cd601ea23762123026a4db0ed4471aaee82d1146331037"
       },
       "macos": {
-        "asset": "vectorcraft-cli-0.24.1-macos-universal.zip",
-        "sha256": "7f0c8261e5c831d9681e48272f9ba73bf8702dbf6ceb84f98177c7c007faddf2"
+        "asset": "vectorcraft-cli-0.25.2-macos-universal.zip",
+        "sha256": "8961ff1b74fe508cd115a860e48d1697167eeb8e3b8e66e477c37d09837a5607"
       }
     }
   ],
