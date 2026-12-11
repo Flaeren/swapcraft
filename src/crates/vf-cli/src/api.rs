@@ -30,8 +30,10 @@ pub fn convert(input: &Path, to: &str, out_dir: Option<&Path>) -> Result<Value, 
     let ext = routes::ext_of(input);
     let Some(route) = routes::find_route(&ext, to) else {
         let known: Vec<String> = routes::targets(&ext).into_iter().map(|i| routes::route_id(&ROUTES[i])).collect();
-        return Err(if known.is_empty() {
-            format!("voidflare does not convert .{ext} files (try the formats command)")
+        return Err(if ext.is_empty() {
+            "this file has no extension, so SwapCraft can't tell what kind of file it is".to_owned()
+        } else if known.is_empty() {
+            format!("SwapCraft does not convert .{ext} files (try the formats command)")
         } else {
             format!("a .{ext} file can become: {} (not '{to}')", known.join(", "))
         });
@@ -45,7 +47,18 @@ pub fn convert(input: &Path, to: &str, out_dir: Option<&Path>) -> Result<Value, 
 
 /// Which engines voidflare found on this PC, with their versions.
 pub fn engines() -> Value {
-    let all: [&Engine; 5] = [&engine::WORDCRAFT, &engine::GRIDCRAFT, &engine::DECKCRAFT, &engine::PDFCRAFT, &engine::CADCRAFT];
+    let all: [&Engine; 10] = [
+        &engine::WORDCRAFT,
+        &engine::GRIDCRAFT,
+        &engine::DECKCRAFT,
+        &engine::PDFCRAFT,
+        &engine::PHOTOCRAFT,
+        &engine::SOUNDCRAFT,
+        &engine::FILMCRAFT,
+        &engine::CADCRAFT,
+        &engine::MAILCRAFT,
+        &engine::VECTORCRAFT,
+    ];
     let list: Vec<Value> = all
         .into_iter()
         .map(|e| match e.find() {
@@ -100,6 +113,53 @@ pub fn pdf_ocr(input: &Path, out_dir: Option<&Path>) -> Result<Value, String> {
 
 pub fn pdf_shrink(input: &Path, ppi: u32, quality: u32, out_dir: Option<&Path>) -> Result<Value, String> {
     vf_core::pdf::batch(&pdfcraft()?, input, vf_core::pdf::Pass::Shrink { ppi, quality }, &beside(input, out_dir)).map(|o| done(&o, "shrink"))
+}
+
+/// The saved recipes: name, steps, what they take and where results go.
+pub fn recipes() -> Result<Value, String> {
+    let list: Vec<Value> = vf_core::recipe::load()?
+        .iter()
+        .map(|r| {
+            let out = match &r.out {
+                vf_core::recipe::Out::Beside => json!("beside the source"),
+                vf_core::recipe::Out::Folder(f) => json!(f),
+            };
+            json!({ "name": r.name, "steps": r.steps.iter().map(|s| s.summary()).collect::<Vec<_>>(), "takes": r.takes(), "out": out })
+        })
+        .collect();
+    Ok(json!({ "recipes": list, "file": vf_core::recipe::store_path() }))
+}
+
+/// The saved recipe called `name`, or an error listing the names there are.
+pub fn find_recipe(name: &str) -> Result<vf_core::recipe::Recipe, String> {
+    let all = vf_core::recipe::load()?;
+    vf_core::recipe::find(&all, name).cloned().ok_or_else(|| {
+        let names: Vec<&str> = all.iter().map(|r| r.name.as_str()).collect();
+        if names.is_empty() { "there are no saved recipes (make one in the hub)".to_owned() } else { format!("no recipe called '{name}'; there are: {}", names.join(", ")) }
+    })
+}
+
+/// Runs a recipe on files (folders are searched, not their subfolders, for the types the recipe takes).
+pub fn recipe_run(recipe: &vf_core::recipe::Recipe, inputs: &[PathBuf]) -> Result<Value, String> {
+    let takes = recipe.takes();
+    let mut files: Vec<PathBuf> = inputs.iter().filter(|p| p.is_file()).cloned().collect();
+    let folders: Vec<PathBuf> = inputs.iter().filter(|p| p.is_dir()).cloned().collect();
+    files.extend(vf_core::job::collect(&folders, &takes, false));
+    if files.is_empty() {
+        return Err(format!("no files the recipe '{}' takes ({})", recipe.name, takes.iter().map(|e| format!(".{e}")).collect::<Vec<_>>().join(" ")));
+    }
+    let (tx, rx) = std::sync::mpsc::channel();
+    let outcomes = vf_core::recipe::run(recipe, &files, &tx, &std::sync::atomic::AtomicBool::new(false));
+    drop(tx);
+    let notes: Vec<String> = rx.into_iter().filter_map(|e| if let vf_core::job::Event::Note(n) = e { Some(n) } else { None }).collect();
+    let made: Vec<&PathBuf> = outcomes.iter().filter_map(|o| o.result.as_ref().ok()).collect();
+    let failed: Vec<Value> = outcomes.iter().filter_map(|o| o.result.as_ref().err().map(|e| json!({ "input": o.source, "error": e }))).collect();
+    let v = json!({ "recipe": recipe.name, "outputs": made, "failed": failed, "notes": notes });
+    if made.is_empty() {
+        let why: Vec<String> = outcomes.iter().filter_map(|o| o.result.as_ref().err().map(|e| format!("{}: {e}", o.source.display()))).collect();
+        return Err(format!("the recipe '{}' made nothing: {}", recipe.name, why.join("; ")));
+    }
+    Ok(v)
 }
 
 /// Size, type and what the file can become. For a PDF also PdfCraft's own summary (pages, title...).

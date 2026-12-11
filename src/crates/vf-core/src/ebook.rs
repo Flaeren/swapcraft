@@ -8,9 +8,12 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use crate::drawing;
+use crate::engine;
 use crate::epub::{self, Book};
 use crate::job::{self, Spec};
 use crate::mobi;
+use crate::pdfmerge;
 
 /// Files read straight into a book, no engine needed.
 pub const KINDLE_EXTS: &[&str] = &["azw3", "azw", "mobi", "prc", "kf8"];
@@ -100,6 +103,26 @@ pub fn load(src: &Path, wordcraft: &Path, tmp: &Path) -> Result<Book, String> {
     }
 }
 
+/// WordCraft lays `html` out into `target`.
+fn lay_out(wordcraft: &Path, html: &str, tmp: &Path, target: &Path) -> Result<(), String> {
+    let page = tmp.join("book.html");
+    fs::write(&page, html).map_err(|e| e.to_string())?;
+    let mut cmd = Command::new(wordcraft);
+    cmd.arg("convert").arg(&page).arg(target);
+    job::run_command(&mut cmd, tmp)
+}
+
+/// The PDF of a book with drawn pages: WordCraft makes the book with a stand-in for each drawing, VectorCraft draws
+/// them, and each drawing takes the place of its stand-in.
+fn with_drawings(wordcraft: &Path, vectorcraft: &Path, book: &Book, tmp: &Path, target: &Path) -> Result<(), String> {
+    let (plain, drawings) = book.with_placeholders();
+    let laid = tmp.join("laid.pdf");
+    lay_out(wordcraft, &plain.to_html(), tmp, &laid)?;
+    let pages = drawing::render(vectorcraft, &drawings, &book.fonts, tmp)?;
+    let marks: Vec<String> = (0..pages.len()).map(epub::placeholder).collect();
+    pdfmerge::put_drawings(&laid, &marks, &pages, target)
+}
+
 /// Converts one file. `spec.cli` is WordCraft (may be empty when the job needs none), `spec.out_ext` the target.
 pub fn convert(spec: &Spec, src: &Path, out_dir: &Path) -> Result<PathBuf, String> {
     let kind = Kind::from_ext(&spec.out_ext).ok_or_else(|| format!("the e-book converter does not make .{} files", spec.out_ext))?;
@@ -113,7 +136,14 @@ pub fn convert(spec: &Spec, src: &Path, out_dir: &Path) -> Result<PathBuf, Strin
 }
 
 fn run_in(tmp: &Path, kind: Kind, spec: &Spec, src: &Path, out_dir: &Path) -> Result<PathBuf, String> {
-    let book = load(src, &spec.cli, tmp)?;
+    // text, web pages and Markdown made into a PDF or a Word file are documents, not books
+    let document = matches!(kind, Kind::Pdf | Kind::Docx) && matches!(lower_ext(src).as_str(), "txt" | "html" | "htm" | "xhtml" | "md");
+    let book = if document && lower_ext(src) == "txt" {
+        let stem = src.file_stem().and_then(|s| s.to_str()).unwrap_or("Document");
+        epub::from_text_lines(&text_from_bytes(&fs::read(src).map_err(|e| format!("{}: {e}", src.display()))?), stem)
+    } else {
+        load(src, &spec.cli, tmp)?
+    };
     let target = tmp.join(format!("out.{}", kind.ext()));
     let io = |e: std::io::Error| e.to_string();
     match kind {
@@ -124,11 +154,19 @@ fn run_in(tmp: &Path, kind: Kind, spec: &Spec, src: &Path, out_dir: &Path) -> Re
             if spec.cli.as_os_str().is_empty() {
                 return Err("The WordCraft engine is needed to make this, and it was not found.".to_owned());
             }
-            let page = tmp.join("book.html");
-            fs::write(&page, book.to_html()).map_err(io)?;
-            let mut cmd = Command::new(&spec.cli);
-            cmd.arg("convert").arg(&page).arg(&target);
-            job::run_command(&mut cmd, tmp)?;
+            // pages that are drawings are drawn by VectorCraft; without it, or if it fails, their words are laid out
+            let drawn = kind == Kind::Pdf && book.chapters.iter().any(|c| c.drawing.is_some());
+            let vector = if drawn { engine::VECTORCRAFT.find() } else { None };
+            let done = match vector {
+                Some(vector) => match with_drawings(&spec.cli, &vector, &book, tmp, &target) {
+                    Err(e) if e == job::CANCELLED => return Err(e),
+                    result => result.is_ok(),
+                },
+                None => false,
+            };
+            if !done {
+                lay_out(&spec.cli, &if document { book.to_document_html() } else { book.to_html() }, tmp, &target)?;
+            }
         }
     }
     if !target.is_file() {
@@ -190,6 +228,60 @@ mod tests {
         let md_txt = convert(&spec("txt"), &md_epub, &dir.join("m")).unwrap();
         let text = fs::read_to_string(md_txt).unwrap();
         assert!(text.contains("Un paragrafo con grassetto."), "{text:?}");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// With the real WordCraft and VectorCraft (skipped without them): a drawn page between two pages of text is
+    /// drawn where it stands, and a link that jumps over it still opens the right page.
+    #[test]
+    fn real_engines_draw_an_svg_page_in_its_place() {
+        let (Some(wordcraft), Some(_)) = (crate::engine::WORDCRAFT.find(), engine::VECTORCRAFT.find()) else { return };
+        let dir = std::env::temp_dir().join(format!("vf_drawn_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let src = dir.join("drawn.epub");
+        let mut z = zip::ZipWriter::new(fs::File::create(&src).unwrap());
+        let page = |body: &str| format!("<html><body>{body}</body></html>");
+        for (name, data) in [
+            ("META-INF/container.xml", "<container><rootfiles><rootfile full-path=\"p.opf\"/></rootfiles></container>".to_owned()),
+            (
+                "p.opf",
+                "<package><metadata><dc:title>Drawn</dc:title></metadata><manifest><item id=\"a\" href=\"a.xhtml\" media-type=\"application/xhtml+xml\"/>\
+                 <item id=\"d\" href=\"d.svg\" media-type=\"image/svg+xml\"/><item id=\"b\" href=\"b.xhtml\" media-type=\"application/xhtml+xml\"/></manifest>\
+                 <spine><itemref idref=\"a\"/><itemref idref=\"d\"/><itemref idref=\"b\"/></spine></package>"
+                    .to_owned(),
+            ),
+            ("a.xhtml", page("<h1>Drawn</h1><p><a href=\"b.xhtml\">go to the end</a></p>")),
+            ("d.svg", "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"300\" height=\"400\"><rect x=\"10\" y=\"10\" width=\"100\" height=\"50\" fill=\"#c00\"/><text x=\"20\" y=\"200\" font-size=\"20\">DRAWNWORDS</text></svg>".to_owned()),
+            ("b.xhtml", page("<p>THEEND</p>")),
+        ] {
+            z.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+            std::io::Write::write_all(&mut z, data.as_bytes()).unwrap();
+        }
+        z.finish().unwrap();
+        let spec = Spec { cli: wordcraft, out_ext: "pdf".into(), extra_args: vec![], env: vec![] };
+        let pdf = convert(&spec, &src, &dir.join("o")).expect("epub -> pdf");
+        let doc = lopdf::Document::load(&pdf).unwrap();
+        let pages: Vec<lopdf::ObjectId> = doc.get_pages().into_values().collect();
+        assert_eq!(pages.len(), 3);
+        // the drawing kept its own size: it was drawn, not laid out as words
+        let size = doc.get_dictionary(pages[1]).unwrap().get(b"MediaBox").unwrap().as_array().unwrap().iter().map(|o| o.as_float().unwrap().round() as i32).collect::<Vec<_>>();
+        assert_eq!(size, [0, 0, 300, 400], "VectorCraft makes one point of each unit of the drawing");
+        let bytes = fs::read(&pdf).unwrap();
+        assert!(!bytes.windows(16).any(|w| w == b"swapcraft.invali"), "the stand-in is gone");
+        // the link of page 1 still names page 3
+        let deref = |o: &lopdf::Object| match o {
+            lopdf::Object::Reference(id) => doc.get_object(*id).unwrap().clone(),
+            other => other.clone(),
+        };
+        let annots = deref(doc.get_dictionary(pages[0]).unwrap().get(b"Annots").expect("the link is there"));
+        let link = deref(&annots.as_array().unwrap()[0]);
+        let dict = link.as_dict().unwrap();
+        let dest = match dict.get(b"Dest") {
+            Ok(d) => deref(d),
+            Err(_) => deref(deref(dict.get(b"A").unwrap()).as_dict().unwrap().get(b"D").unwrap()),
+        };
+        assert_eq!(dest.as_array().expect("a direct destination")[0].as_reference().unwrap(), pages[2]);
         let _ = fs::remove_dir_all(&dir);
     }
 

@@ -1,6 +1,6 @@
 # Contributing
 
-Thanks for looking. voidflare is small on purpose: every converter is a thin app over an existing engine.
+Thanks for looking. SwapCraft is small on purpose: every converter is a thin app over an existing engine.
 
 ## Reporting a problem
 
@@ -22,4 +22,4 @@ English is the source. Texts live in tab-separated catalogs (`strings.tsv` per a
 - `cd src` and `cargo test --release -p vf-core` must pass; tests that need an engine skip themselves when none is installed.
 - Keep the apps offline: no network access without asking the user first.
 - Match the surrounding code: naming, comment density, idiom.
-- By contributing you agree that your work is licensed under MIT OR Apache-2.0, like the rest of the project.
+- By contributing you agree that your work is licensed under GPL-3.0-or-later, like the rest of the project.

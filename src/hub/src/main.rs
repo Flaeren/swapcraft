@@ -1,10 +1,13 @@
-//! voidflare hub: one window that lists the voidflare converters and starts them.
+//! The SwapCraft hub (SwapCraft.exe; voidflare.exe up to 0.4): one window that lists the converters and starts them.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod catalog;
-mod fx;
 mod icons;
+mod menu;
+mod notify;
+mod recipes;
 mod settings;
+mod single;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -29,6 +32,33 @@ fn tr(key: &str) -> String {
 }
 
 /// [`tr`] with each `{name}` replaced.
+/// A message kept as its catalog key and arguments, so it follows a change of language while it is on screen.
+/// `key` empty: `args[0]` is already text (an engine's or the system's own words).
+#[derive(Clone, Default)]
+struct Said {
+    key: &'static str,
+    args: Vec<(&'static str, String)>,
+}
+
+impl Said {
+    fn key(key: &'static str) -> Self {
+        Said { key, args: vec![] }
+    }
+    fn with(key: &'static str, args: &[(&'static str, &str)]) -> Self {
+        Said { key, args: args.iter().map(|(k, v)| (*k, (*v).to_owned())).collect() }
+    }
+    fn raw(text: String) -> Self {
+        Said { key: "", args: vec![("", text)] }
+    }
+    fn text(&self) -> String {
+        if self.key.is_empty() {
+            return self.args.first().map(|a| a.1.clone()).unwrap_or_default();
+        }
+        let args: Vec<(&str, &str)> = self.args.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        trf(self.key, &args)
+    }
+}
+
 fn trf(key: &str, args: &[(&str, &str)]) -> String {
     i18n::tf(key, args)
 }
@@ -37,21 +67,45 @@ use vf_core::packs::{self, EngineSource, Health, Status};
 use vf_core::routes;
 use vf_core::update;
 use vf_ui::shell::{SHELL_CATALOG, drain, dropped_files, finish};
-use vf_ui::theme::{self, Tokens, rgb};
+use vf_ui::theme::{self, Tokens, rgb, strong};
 use vf_ui::widgets::{self, Kind};
 
-const CARD_MIN_W: f32 = 320.0;
-const CARD_H: f32 = 268.0;
-const PAD: f32 = 20.0;
-const STRIP_H: f32 = 36.0;
-const ROW_H: f32 = 68.0;
+const CARD_MIN_W: f32 = 300.0;
+const CARD_H: f32 = 196.0;
+/// The space between two cards, and between two rows of the list.
+const GAP: f32 = 10.0;
+const PAD: f32 = 24.0;
+const ROW_H: f32 = 64.0;
 const BAR_H: f32 = 56.0;
-const FOOTER_H: f32 = 36.0;
+const FOOTER_H: f32 = 40.0;
 
 #[derive(Clone, Copy, PartialEq)]
 enum View {
     Grid,
     List,
+}
+
+/// The cards' view and order are remembered between runs, in `view.txt` beside the other choices ("list za").
+fn load_view() -> (View, Sort) {
+    let text = vf_core::platform::data_dir().and_then(|d| std::fs::read_to_string(d.join("view.txt")).ok()).unwrap_or_default();
+    let view = if text.split_whitespace().any(|w| w == "list") { View::List } else { View::Grid };
+    let sort = if text.split_whitespace().any(|w| w == "za") { Sort::NameDesc } else { Sort::NameAsc };
+    (view, sort)
+}
+
+fn save_view(view: View, sort: Sort) {
+    if let Some(dir) = vf_core::platform::data_dir() {
+        let words = format!("{} {}\n", if view == View::List { "list" } else { "grid" }, if sort == Sort::NameDesc { "za" } else { "az" });
+        let _ = std::fs::create_dir_all(&dir);
+        let _ = std::fs::write(dir.join("view.txt"), words);
+    }
+}
+
+/// The two tabs under the header.
+#[derive(Clone, Copy, PartialEq)]
+enum Tab {
+    Apps,
+    Recipes,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -97,10 +151,12 @@ enum Packs {
     Failed(String),
 }
 
-/// An install, update or removal in progress, one at a time.
+/// An install, update or removal in progress.
 struct Job {
     app: usize,
     removing: bool,
+    /// An app that had an update, not a first install (the notification says which of the two).
+    update: bool,
     rx: mpsc::Receiver<JobMsg>,
     cancel: Arc<AtomicBool>,
     stage: String,
@@ -119,13 +175,21 @@ struct Hub {
     apps_dir: PathBuf,
     packs: Packs,
     packs_rx: Option<mpsc::Receiver<Result<Box<Loaded>, String>>>,
-    job: Option<Job>,
-    /// An INSTALL clicked before the pack list was loaded: runs as soon as it arrives.
-    pending_install: Option<usize>,
+    jobs: Vec<Job>,
     /// The card whose REMOVE was clicked once and now asks to be confirmed.
     confirm_remove: Option<usize>,
-    /// UPDATE ALL: the apps still waiting for their turn (the one running is in `job`).
+    /// The apps waiting for their turn to be installed or updated, first in line first (the running ones are in
+    /// `jobs`). An INSTALL clicked before the pack list was loaded waits here too.
     queue: Vec<usize>,
+    /// How many may be installed or updated at once; 0 for no limit.
+    at_once: u8,
+    /// What went wrong since the queue was last empty, one line per app, for the footer.
+    failed: Vec<String>,
+    /// Test hook, like VOIDFLARE_RELEASES_URL: VOIDFLARE_HUB_TAB=installall presses INSTALL ALL once the pack list
+    /// is read (against a local test server), and shows no notifications. `Some(false)` once pressed.
+    install_all_test: Option<bool>,
+    /// Notifications waiting to be shown (the text, and whether it is bad news).
+    notes: Vec<(String, bool)>,
     /// What each app's `pack.json` says (None: not installed by this installer), same order as `APPS`.
     installed: Vec<Option<packs::Installed>>,
     status: Vec<Option<Status>>,
@@ -141,7 +205,9 @@ struct Hub {
     sort: Sort,
     /// Where each app's portable build was found, same order as `APPS`.
     found: Vec<Option<PathBuf>>,
-    notice: Option<String>,
+    notice: Option<Said>,
+    /// Files from later starts of the program (see `single`).
+    later_starts: Option<mpsc::Receiver<Vec<PathBuf>>>,
     /// The drop panel: the files waiting for a target format, and the run that converts them.
     files: Vec<PathBuf>,
     /// Combined size of `files`, read once when they arrive.
@@ -152,14 +218,25 @@ struct Hub {
     log: Vec<(String, Kind)>,
     progress: (usize, usize),
     last_dir: Option<PathBuf>,
-    /// The torch and dot grid; `drop_rect` is where the torch goes while a file is dragged over the window.
-    fx: fx::Fx,
-    torch: fx::Torch,
-    drop_rect: Option<Rect>,
-    flame: icons::Flame,
     icons: icons::AppIcons,
+    mark: icons::Mark,
     /// The settings window and the first-run welcome dialog.
     settings: settings::Settings,
+    tab: Tab,
+    recipes: recipes::RecipesTab,
+    /// "voidflare is now SwapCraft": shown once, right after the hub renamed itself (see `main`).
+    renamed_notice: bool,
+}
+
+/// Left in the data folder by the hub that renamed itself, for the SwapCraft.exe it starts.
+const RENAMED_MARK: &str = "renamed.txt";
+
+/// A small ticked box, drawn with lines (the window's fonts have no check glyph).
+fn tick(p: &egui::Painter, centre: egui::Pos2, color: Color32) {
+    let stroke = egui::Stroke::new(1.2, color);
+    p.rect_stroke(Rect::from_center_size(centre, vec2(11.0, 11.0)), CornerRadius::same(3), stroke, StrokeKind::Inside);
+    p.line_segment([centre + vec2(-2.8, 0.2), centre + vec2(-0.8, 2.2)], stroke);
+    p.line_segment([centre + vec2(-0.8, 2.2), centre + vec2(3.0, -2.0)], stroke);
 }
 
 impl Hub {
@@ -170,7 +247,23 @@ impl Hub {
             std::thread::sleep(std::time::Duration::from_secs(3));
             update::cleanup_after_update();
         });
+        // The command line, the drop bar and the DLL go into `bin\` before anything looks for them.
+        tidy_folder();
+        // The right-click menu added by an older hub has no drag-and-drop part yet: write it once.
+        menu::upgrade_if_needed();
+        // the drop bar starts with Windows from where the hub is now (the portable folder may have moved)
+        std::thread::spawn(settings::keep_tray_pointing_here);
+        // 0.5: this hub was voidflare.exe a moment ago (see `main`). The Start menu entry and the right-click menus
+        // are pointed at SwapCraft.exe without asking; a notice says what changed.
+        let renamed = settings::data_dir().is_some_and(|d| std::fs::remove_file(d.join(RENAMED_MARK)).is_ok());
+        // an old voidflare.lnk is replaced by SwapCraft.lnk (a pin to Start is lost: Windows ties it to the file name)
+        let _ = vf_core::shortcuts::replace_legacy();
+        if renamed && menu::installed() {
+            let _ = menu::install();
+        }
         let mut hub = Self::build(ctx);
+        // test hook, like VOIDFLARE_HUB_TAB=settings: VOIDFLARE_HUB_TAB=renamed shows the notice
+        hub.renamed_notice = renamed || std::env::var("VOIDFLARE_HUB_TAB").is_ok_and(|v| v == "renamed");
         // Reading the pack list is part of the update check: only when that check is on, or when the user clicks.
         if hub.auto_on {
             hub.check_updates(ctx, true);
@@ -190,10 +283,13 @@ impl Hub {
             apps_dir,
             packs: Packs::Unknown,
             packs_rx: None,
-            job: None,
-            pending_install: None,
+            jobs: Vec::new(),
             confirm_remove: None,
             queue: Vec::new(),
+            at_once: update::at_once(),
+            failed: Vec::new(),
+            install_all_test: std::env::var("VOIDFLARE_HUB_TAB").is_ok_and(|v| v == "installall").then_some(true),
+            notes: Vec::new(),
             installed: vec![None; APPS.len()],
             status: vec![None; APPS.len()],
             health: vec![Health::NotInstalled; APPS.len()],
@@ -202,10 +298,11 @@ impl Hub {
             auto_on: update::auto_enabled(),
             quiet: false,
             query: String::new(),
-            view: View::Grid,
-            sort: Sort::NameAsc,
+            view: load_view().0,
+            sort: load_view().1,
             found: APPS.iter().map(catalog::locate).collect(),
             notice: None,
+            later_starts: None,
             files: Vec::new(),
             bytes: 0,
             running: false,
@@ -214,12 +311,20 @@ impl Hub {
             log: Vec::new(),
             progress: (0, 0),
             last_dir: None,
-            fx: fx::Fx::default(),
-            torch: fx::Torch::default(),
-            drop_rect: None,
-            flame: icons::Flame::new(ctx),
             icons: icons::AppIcons::new(ctx, &APPS.iter().map(|a| a.id).collect::<Vec<_>>()),
-            settings: settings::Settings::new(),
+            mark: icons::Mark::new(ctx),
+            // test hook, like VOIDFLARE_RELEASES_URL: VOIDFLARE_HUB_TAB=settings starts with the settings open
+            settings: {
+                let mut s = settings::Settings::new();
+                if std::env::var("VOIDFLARE_HUB_TAB").is_ok_and(|v| v == "settings") {
+                    s.open();
+                }
+                s
+            },
+            // test hook, like VOIDFLARE_RELEASES_URL: start on the RECIPES tab
+            tab: if std::env::var("VOIDFLARE_HUB_TAB").is_ok_and(|v| v == "recipes") { Tab::Recipes } else { Tab::Apps },
+            recipes: recipes::RecipesTab::default(),
+            renamed_notice: false,
         }
     }
 
@@ -231,7 +336,7 @@ impl Hub {
         }
         self.notice = match cmd.spawn() {
             Ok(_) => None,
-            Err(e) => Some(trf("hub.err_start", &[("name", APPS[i].name), ("err", &e.to_string())])),
+            Err(e) => Some(Said::with("hub.err_start", &[("name", APPS[i].name), ("err", &e.to_string())])),
         };
     }
 
@@ -241,7 +346,7 @@ impl Hub {
         let mut idx: Vec<usize> = (0..APPS.len())
             .filter(|&i| {
                 let a = &APPS[i];
-                q.is_empty() || [a.name.to_owned(), a.tagline(), a.engine.to_owned()].iter().any(|s| s.to_lowercase().contains(&q))
+                q.is_empty() || [a.name.to_owned(), a.tagline(), a.engine.to_owned(), a.with.unwrap_or_default().to_owned()].iter().any(|s| s.to_lowercase().contains(&q))
             })
             .collect();
         idx.sort_by(|&a, &b| {
@@ -258,13 +363,36 @@ impl Hub {
 }
 
 impl eframe::App for Hub {
+    /// Runs before every frame, and alone while the window is minimized or covered (eframe calls no `ui` then): what
+    /// must go on without anyone watching is taken in here, so UPDATE ALL does not stop at the app it was on.
+    fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        self.poll_packs(ctx);
+        self.poll_job(ctx);
+        // (also what starts the next ones when the limit is raised in the settings)
+        self.pump(ctx);
+        for (text, error) in std::mem::take(&mut self.notes) {
+            if self.install_all_test.is_none() && notify::out_of_sight(ctx, frame) {
+                notify::show(frame, &text, error);
+            }
+        }
+    }
+
+    fn on_exit(&mut self) {
+        notify::clear();
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        vf_ui::shell::frame_drawn();
+        vf_ui::shell::fit_to_screen(ui.ctx());
         let t = Tokens::get(ui.ctx());
         self.poll();
         self.poll_update();
-        self.poll_packs(ui.ctx());
-        let ctx = ui.ctx().clone();
-        self.poll_job(&ctx);
+        let handed: Vec<Vec<PathBuf>> = self.later_starts.as_ref().map(|rx| rx.try_iter().collect()).unwrap_or_default();
+        if let Some(files) = handed.into_iter().rev().find(|f| !f.is_empty())
+            && !self.running
+        {
+            self.set_files(&files);
+        }
         if self.running {
             ui.ctx().request_repaint_after(Duration::from_millis(60));
         }
@@ -272,11 +400,14 @@ impl eframe::App for Hub {
         if !dropped.is_empty() && !self.running {
             self.set_files(&dropped);
         }
-        self.torch = self.fx.update(ui.ctx(), &t, self.drop_rect.map(|r| r.center()));
         egui::CentralPanel::default().frame(egui::Frame::new().fill(t.bg)).show(ui, |ui| {
             ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
-            self.torch.backdrop(ui.painter(), ui.max_rect(), &t);
             self.header(ui, &t);
+            if self.tab == Tab::Recipes {
+                self.recipes_tab(ui, &t);
+                self.footer(ui, &t);
+                return;
+            }
             self.drop_panel(ui, &t);
             self.toolbar(ui, &t);
             let [ready, available, planned] = self.visible();
@@ -287,11 +418,14 @@ impl eframe::App for Hub {
                     ui.vertical_centered(|ui| ui.label(RichText::new(tr("hub.no_match")).color(t.muted)));
                     return;
                 }
-                for (label, group) in [(tr("hub.group_installed"), &ready), (tr("hub.group_available"), &available), (tr("hub.group_soon"), &planned)] {
+                for (n, (label, group)) in [(tr("hub.group_installed"), &ready), (tr("hub.group_available"), &available), (tr("hub.group_soon"), &planned)].into_iter().enumerate() {
                     if group.is_empty() {
                         continue;
                     }
-                    section_label(ui, &t, &label, group.len());
+                    let heading = section_label(ui, &t, &label, group.len());
+                    if n == 1 {
+                        self.install_all_button(ui, &t, heading);
+                    }
                     match self.view {
                         View::Grid => self.grid(ui, &t, group),
                         View::List => self.list(ui, &t, group),
@@ -301,7 +435,26 @@ impl eframe::App for Hub {
             self.footer(ui, &t);
         });
         let ctx = ui.ctx().clone();
-        self.settings.ui(&ctx, &t, &mut self.auto_on);
+        self.settings.ui(&ctx, &t, &mut self.auto_on, &mut self.at_once);
+        if self.renamed_notice && !self.settings.show_welcome() {
+            let mut close = false;
+            let resp = egui::Modal::new(egui::Id::unique("renamed")).show(&ctx, |ui| {
+                ui.set_width(400.0);
+                ui.add_space(4.0);
+                ui.label(RichText::new(tr("hub.renamed_title")).font(strong(18.0)).color(t.ink_strong));
+                ui.add_space(8.0);
+                ui.label(RichText::new(tr("hub.renamed_text")).font(FontId::proportional(14.0)).color(t.ink));
+                ui.add_space(6.0);
+                ui.label(RichText::new(tr("hub.renamed_pin")).font(FontId::proportional(12.5)).color(t.muted));
+                ui.add_space(16.0);
+                if widgets::primary(ui, &t, &tr("hub.renamed_ok"), true).clicked() {
+                    close = true;
+                }
+            });
+            if close || resp.should_close() {
+                self.renamed_notice = false;
+            }
+        }
     }
 }
 
@@ -315,7 +468,14 @@ impl Hub {
         self.bytes = self.files.iter().filter_map(|f| std::fs::metadata(f).ok()).map(|m| m.len()).sum();
         self.notice = if self.files.is_empty() {
             let ext = paths.first().map(|p| routes::ext_of(p)).unwrap_or_default();
-            Some(if ext.is_empty() { tr("hub.nothing_convertible") } else { trf("hub.no_converter", &[("ext", &ext)]) })
+            let unnamed_file = paths.first().is_some_and(|p| p.is_file() && p.extension().is_none());
+            Some(if unnamed_file {
+                Said::key("hub.no_extension")
+            } else if ext.is_empty() {
+                Said::key("hub.nothing_convertible")
+            } else {
+                Said::with("hub.no_converter", &[("ext", &ext)])
+            })
         } else {
             None
         };
@@ -334,8 +494,15 @@ impl Hub {
         let ctx = ctx.clone();
         std::thread::spawn(move || {
             // One request to GitHub answers both questions: is there a newer voidflare, and which packs does it carry.
+            let started = std::time::Instant::now();
             let latest = update::latest();
             let loaded = latest.as_ref().map_err(Clone::clone).and_then(load_packs);
+            // GitHub often answers in a fraction of a second: after a click, "Checking…" stays long enough to be
+            // seen, or the click looks like it did nothing
+            let shown = std::time::Duration::from_millis(800);
+            if !quiet && started.elapsed() < shown {
+                std::thread::sleep(shown - started.elapsed());
+            }
             let _ = tx.send(UpdMsg::Checked(latest));
             let _ = ptx.send(loaded);
             ctx.request_repaint();
@@ -367,14 +534,17 @@ impl Hub {
             Ok(loaded) => {
                 self.packs = Packs::Ready(loaded);
                 self.refresh_packs();
-                if let Some(i) = self.pending_install.take() {
-                    self.start_install(ctx, i);
+                if self.install_all_test == Some(true) {
+                    self.install_all_test = Some(false);
+                    self.install_all(ctx);
                 }
+                self.pump(ctx);
             }
             Err(e) => {
                 self.packs = Packs::Failed(e.clone());
-                if self.pending_install.take().is_some() {
-                    self.notice = Some(trf("hub.cannot_install", &[("err", &e)]));
+                if !self.queue.is_empty() {
+                    self.queue.clear();
+                    self.notice = Some(Said::with("hub.cannot_install", &[("err", &e)]));
                 }
             }
         }
@@ -382,31 +552,85 @@ impl Hub {
 
     /// INSTALL or UPDATE on a card. Needs the pack list: asks for it first if it has not been read yet.
     fn request_install(&mut self, ctx: &egui::Context, i: usize) {
-        self.notice = None;
-        match &self.packs {
-            Packs::Ready(_) => self.start_install(ctx, i),
-            Packs::Loading => self.pending_install = Some(i),
-            Packs::Unknown | Packs::Failed(_) => {
-                self.pending_install = Some(i);
-                self.check_updates(ctx, true);
+        self.enqueue(ctx, &[i]);
+    }
+
+    /// Puts `apps` in line (those already running or waiting are left where they are) and starts what fits.
+    fn enqueue(&mut self, ctx: &egui::Context, apps: &[usize]) {
+        // a new round starts clean; while one is running its errors stay on screen
+        if self.jobs.is_empty() && self.queue.is_empty() {
+            self.failed.clear();
+            self.notice = None;
+        }
+        for &i in apps {
+            if !self.busy(i) {
+                self.queue.push(i);
             }
+        }
+        match &self.packs {
+            Packs::Ready(_) => self.pump(ctx),
+            Packs::Loading => {}
+            Packs::Unknown | Packs::Failed(_) => self.check_updates(ctx, true),
+        }
+    }
+
+    /// Starts the apps next in line while the limit allows. Waits for the pack list.
+    fn pump(&mut self, ctx: &egui::Context) {
+        if !matches!(self.packs, Packs::Ready(_)) {
+            return;
+        }
+        let running = self.jobs.iter().filter(|j| !j.removing).count();
+        for _ in 0..free_places(running, self.at_once, self.queue.len()) {
+            let i = self.queue.remove(0);
+            self.start_install(ctx, i);
+        }
+    }
+
+    /// The install, update or removal running for app `i`.
+    fn job(&self, i: usize) -> Option<&Job> {
+        self.jobs.iter().find(|j| j.app == i)
+    }
+
+    /// Running or waiting for its turn.
+    fn busy(&self, i: usize) -> bool {
+        self.job(i).is_some() || self.queue.contains(&i)
+    }
+
+    /// CANCEL on a card: a waiting app leaves the line, a running download is told to stop. A removal runs to its end.
+    fn cancel_app(&mut self, i: usize) {
+        self.queue.retain(|&q| q != i);
+        if let Some(job) = self.job(i).filter(|j| !j.removing) {
+            job.cancel.store(true, Ordering::Relaxed);
+        }
+    }
+
+    /// The installs and updates running or waiting.
+    fn pending_downloads(&self) -> usize {
+        self.queue.len() + self.jobs.iter().filter(|j| !j.removing).count()
+    }
+
+    fn cancel_all(&mut self) {
+        self.queue.clear();
+        for job in self.jobs.iter().filter(|j| !j.removing) {
+            job.cancel.store(true, Ordering::Relaxed);
         }
     }
 
     fn start_install(&mut self, ctx: &egui::Context, i: usize) {
         let Packs::Ready(l) = &self.packs else { return };
-        if self.job.is_some() {
+        if self.job(i).is_some() {
             return;
         }
         let Some(pack) = l.manifest.packs.iter().find(|p| p.id == APPS[i].id).cloned() else {
-            self.notice = Some(trf("hub.not_in_release", &[("app", APPS[i].name)]));
+            self.notice = Some(Said::with("hub.not_in_release", &[("app", APPS[i].name)]));
             return;
         };
         let (release, sums, apps_dir) = (l.release.clone(), l.sums.clone(), self.apps_dir.clone());
         let (tx, rx) = mpsc::channel();
         let cancel = Arc::new(AtomicBool::new(false));
-        let job = Job { app: i, removing: false, rx, cancel: cancel.clone(), stage: "app".into(), done: 0, total: 0 };
-        self.job = Some(job);
+        let update = matches!(self.status[i], Some(Status::UpdateAvailable));
+        let job = Job { app: i, removing: false, update, rx, cancel: cancel.clone(), stage: "app".into(), done: 0, total: 0 };
+        self.jobs.push(job);
         let ctx = ctx.clone();
         std::thread::spawn(move || {
             // The PC's engine is looked at now, not when the list was read: it may have changed since.
@@ -423,11 +647,11 @@ impl Hub {
     }
 
     fn start_remove(&mut self, ctx: &egui::Context, i: usize) {
-        if self.job.is_some() {
+        if self.busy(i) {
             return;
         }
         let (tx, rx) = mpsc::channel();
-        self.job = Some(Job { app: i, removing: true, rx, cancel: Arc::new(AtomicBool::new(false)), stage: "remove".into(), done: 0, total: 0 });
+        self.jobs.push(Job { app: i, removing: true, update: false, rx, cancel: Arc::new(AtomicBool::new(false)), stage: "remove".into(), done: 0, total: 0 });
         let (apps_dir, id, ctx) = (self.apps_dir.clone(), APPS[i].id, ctx.clone());
         std::thread::spawn(move || {
             let _ = tx.send(JobMsg::Removed(packs::remove(&apps_dir, id)));
@@ -440,50 +664,76 @@ impl Hub {
         (0..APPS.len()).filter(|&i| matches!(self.status[i], Some(Status::UpdateAvailable))).collect()
     }
 
-    /// UPDATE ALL: updates every app that can be updated, one after the other.
+    /// The apps the release offers that are not on this PC, same order as `APPS`; none until the list is read.
+    fn missing(&self) -> Vec<usize> {
+        let Packs::Ready(l) = &self.packs else { return Vec::new() };
+        missing_apps(&self.found, |id| l.manifest.packs.iter().any(|p| p.id == id))
+    }
+
+    /// What installing `apps` downloads: each app brings its own engine unless the PC's one is used.
+    fn download_size(&self, apps: &[usize]) -> u64 {
+        let Packs::Ready(l) = &self.packs else { return 0 };
+        apps.iter().filter_map(|&i| l.plans.get(APPS[i].id)).map(|p| p.download_bytes).sum()
+    }
+
+    /// INSTALL ALL: puts every missing app in line, in the order on screen.
+    fn install_all(&mut self, ctx: &egui::Context) {
+        let apps = self.as_on_screen(self.missing());
+        self.enqueue(ctx, &apps);
+    }
+
+    /// UPDATE ALL: puts every app that can be updated in line, in the order on screen.
     fn update_all(&mut self, ctx: &egui::Context) {
-        if self.job.is_some() {
+        let apps = self.as_on_screen(self.updatable());
+        self.enqueue(ctx, &apps);
+    }
+
+    fn as_on_screen(&self, mut apps: Vec<usize>) -> Vec<usize> {
+        apps.sort_by_key(|&i| APPS[i].name.to_lowercase());
+        if self.sort == Sort::NameDesc {
+            apps.reverse();
+        }
+        apps
+    }
+
+    /// Takes in what the running jobs report. One that fails or is cancelled stops alone: the others and the line go on.
+    fn poll_job(&mut self, ctx: &egui::Context) {
+        let mut finished = Vec::new();
+        self.jobs.retain_mut(|job| {
+            let mut end = None;
+            while let Ok(msg) = job.rx.try_recv() {
+                match msg {
+                    JobMsg::Progress(stage, done, total) => (job.stage, job.done, job.total) = (stage, done, total),
+                    JobMsg::Installed(r) => end = Some((r.map(|_| ()), false)),
+                    JobMsg::Removed(r) => end = Some((r, true)),
+                }
+            }
+            let Some((result, removed)) = end else { return true };
+            finished.push((job.app, job.update, result, removed));
+            false
+        });
+        if finished.is_empty() {
             return;
         }
-        self.notice = None;
-        self.queue = self.updatable();
-        self.next_queued(ctx);
-    }
-
-    fn next_queued(&mut self, ctx: &egui::Context) {
-        if !self.queue.is_empty() {
-            let i = self.queue.remove(0);
-            self.start_install(ctx, i);
-        }
-    }
-
-    fn poll_job(&mut self, ctx: &egui::Context) {
-        let Some(job) = &mut self.job else { return };
-        let mut finished = None;
-        while let Ok(msg) = job.rx.try_recv() {
-            match msg {
-                JobMsg::Progress(stage, done, total) => (job.stage, job.done, job.total) = (stage, done, total),
-                JobMsg::Installed(r) => finished = Some((job.app, r.map(|_| ()), false)),
-                JobMsg::Removed(r) => finished = Some((job.app, r, true)),
+        for (app, update, result, removed) in finished {
+            let cancelled = matches!(&result, Err(e) if e.contains("ancel"));
+            let error = result.err().filter(|_| !cancelled);
+            if !removed && !cancelled {
+                let key = match (update, error.is_none()) {
+                    (true, true) => "hub.note_updated",
+                    (true, false) => "hub.note_update_failed",
+                    (false, true) => "hub.note_installed",
+                    (false, false) => "hub.note_install_failed",
+                };
+                self.notes.push((trf(key, &[("app", APPS[app].name)]), error.is_some()));
+            }
+            if let Some(e) = error {
+                self.failed.push(format!("{}: {e}", APPS[app].name));
+                self.notice = Some(Said::raw(self.failed.join("  ·  ")));
             }
         }
-        if let Some((app, result, removed)) = finished {
-            self.job = None;
-            let result_was_cancel = matches!(&result, Err(e) if e.contains("ancel"));
-            self.notice = match result {
-                Ok(()) => None,
-                Err(e) if e.contains("ancel") => None,
-                Err(e) => Some(format!("{}: {e}", APPS[app].name)),
-            };
-            let _ = removed;
-            self.refresh_packs();
-            // a failed or cancelled update stops the rest of UPDATE ALL; a good one hands over to the next app
-            if self.notice.is_some() || result_was_cancel {
-                self.queue.clear();
-            } else {
-                self.next_queued(ctx);
-            }
-        }
+        self.refresh_packs();
+        self.pump(ctx);
     }
 
     /// The user asked: download the new hub, verify its published checksum and swap it in place of this one.
@@ -520,7 +770,7 @@ impl Hub {
                 UpdMsg::Progress(done, total) => self.upd = Upd::Downloading(done, total),
                 UpdMsg::Done(Ok(path)) => {
                     // Nothing is running that the restart would cut short: start the new hub right away.
-                    if self.job.is_none() && !self.running {
+                    if self.jobs.is_empty() && self.queue.is_empty() && !self.running {
                         restart_into(&path);
                     }
                     self.upd = Upd::Restart(path);
@@ -576,20 +826,26 @@ impl Hub {
         let hovering = ui.ctx().input(|i| !i.raw.hovered_files.is_empty());
         let has_files = !self.files.is_empty();
         // Room for a second row of format chips when the file has many targets (a PDF has seven).
-        let chips_w: f32 = self.files.first().map_or(0.0, |f| routes::targets(&routes::ext_of(f)).iter().map(|&i| routes::ROUTES[i].label.len() as f32 * 9.0 + 36.0).sum());
-        let rows = (chips_w / (ui.available_width() - 4.0 * PAD)).ceil().max(1.0) as usize;
-        let height = if has_files { 176.0 + 36.0 * rows as f32 } else { 220.0 };
-        let (outer, _) = ui.allocate_exact_size(vec2(ui.available_width(), height + 2.0 * PAD), Sense::hover());
-        let rect = outer.shrink2(vec2(PAD, PAD));
+        let labels: Vec<String> = self.files.first().map_or(vec![], |f| routes::targets(&routes::ext_of(f)).iter().map(|&i| routes::shown_label(routes::ROUTES[i].label)).collect());
+        // the chips wrap inside the card less its 18 px inner margin on each side
+        let rows = chip_rows(ui, &labels, ui.available_width() - 2.0 * PAD - 36.0);
+        let recipe_rows = match self.files.first() {
+            Some(f) if !self.recipes.accepting(&routes::ext_of(f)).is_empty() => 66.0,
+            _ => 0.0,
+        };
+        let height = if has_files { 176.0 + 36.0 * rows as f32 + recipe_rows } else { 176.0 };
+        let (outer, _) = ui.allocate_exact_size(vec2(ui.available_width(), height + 8.0 + 16.0), Sense::hover());
+        let rect = Rect::from_min_max(outer.min + vec2(PAD, 8.0), outer.max - vec2(PAD, 16.0));
         let zone = ui.interact(rect, ui.scope_id().with("drop-zone"), if has_files || self.running { Sense::hover() } else { Sense::click() });
         let lit = ui.ctx().animate_bool_with_time(ui.scope_id().with("drop-lit"), hovering || (zone.hovered() && !has_files), 0.2);
-        {
-            let p = ui.painter();
-            // Translucent, so the dots and the torch read through.
-            p.rect_filled(rect, CornerRadius::ZERO, t.bg.lerp_to_gamma(t.accent, 0.04 + 0.08 * lit).gamma_multiply(0.86));
-            self.torch.border(p, rect, Some(t.line_strong.lerp_to_gamma(t.accent, lit)), t.accent_ink, 6.0, 5.0, 170.0);
-        }
-        self.drop_rect = Some(rect);
+        // A card like the app cards; it takes the indigo of the flame while a file is over it.
+        ui.painter().rect(
+            rect,
+            CornerRadius::same(12),
+            t.card.lerp_to_gamma(t.accent, 0.08 * lit),
+            egui::Stroke::new(1.0, t.line.lerp_to_gamma(t.accent, 0.8 * lit)),
+            StrokeKind::Inside,
+        );
         if zone.hovered() && !has_files {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }
@@ -602,11 +858,13 @@ impl Hub {
         if !has_files {
             let p = ui.painter();
             let c = rect.center();
-            p.text(pos2(c.x, c.y - 26.0), Align2::CENTER_CENTER, tr("hub.drop_title"), mono(20.0), t.ink_strong);
+            p.text(pos2(c.x, c.y - 26.0), Align2::CENTER_CENTER, tr("hub.drop_title"), strong(21.0), t.ink_strong);
             p.text(pos2(c.x, c.y + 6.0), Align2::CENTER_CENTER, tr("hub.drop_sub"), FontId::proportional(14.0), t.muted);
-            p.text(pos2(c.x, c.y + 44.0), Align2::CENTER_CENTER, "DOCX · XLSX · PPTX · PDF · DWG · CSV · RTF · ODT", mono(11.0), t.faint);
-            if let Some(msg) = &self.notice {
-                p.text(pos2(c.x, rect.bottom() - 18.0), Align2::CENTER_CENTER, msg, mono(11.5), t.bad);
+            p.text(pos2(c.x, c.y + 44.0), Align2::CENTER_CENTER, "DOCX · XLSX · PPTX · PDF · DWG · PNG · MP3 · MP4 · EPUB", mono(11.0), t.faint);
+            if let Some(msg) = self.notice.as_ref().map(Said::text) {
+                let galley = one_line(ui, msg, FontId::proportional(12.5), t.bad, rect.width() - 32.0);
+                let at = pos2(c.x - galley.size().x / 2.0, rect.bottom() - 18.0 - galley.size().y / 2.0);
+                ui.painter().galley(at, galley, t.bad);
             }
         } else {
             let mut inner = ui.new_child(UiBuilder::new().max_rect(rect.shrink(18.0)).layout(Layout::top_down(Align::Min)));
@@ -627,7 +885,7 @@ impl Hub {
         let n = self.files.len();
         let ext = routes::ext_of(&self.files[0]);
         ui.horizontal(|ui| {
-            ui.label(RichText::new(tr("hub.ready")).font(mono(11.0)).color(t.faint));
+            ui.label(RichText::new(tr("hub.ready")).font(FontId::proportional(12.5)).color(t.muted));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if widgets::button(ui, &tr("hub.clear")).clicked() && !self.running {
                     self.files.clear();
@@ -637,7 +895,7 @@ impl Hub {
                 if let Some(dir) = self.last_dir.clone()
                     && widgets::button(ui, &tr("hub.open_folder")).clicked()
                 {
-                    let _ = Command::new("explorer").arg(dir).spawn();
+                    vf_core::platform::open_folder(dir);
                 }
             });
         });
@@ -651,11 +909,14 @@ impl Hub {
             ui.vertical(|ui| {
                 let name = |f: &PathBuf| f.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                 if n == 1 {
-                    ui.label(RichText::new(name(&self.files[0])).size(18.0).strong().color(t.ink_strong));
+                    // one line, cut with "..." when it is too long (a very long name used to wrap over four lines and push
+                    // the format buttons down); the whole name is in the tooltip
+                    let full = name(&self.files[0]);
+                    ui.add(egui::Label::new(RichText::new(&full).font(strong(17.0)).color(t.ink_strong)).truncate()).on_hover_text(full);
                     let dir = self.files[0].parent().map(|p| p.display().to_string()).unwrap_or_default();
                     ui.label(RichText::new(format!("{} · {}", human_size(self.bytes), dir.trim_start_matches(r"\\?\"))).font(mono(11.0)).color(t.faint));
                 } else {
-                    ui.label(RichText::new(trf("hub.n_files", &[("n", &n.to_string()), ("ext", &ext.to_uppercase())])).size(18.0).strong().color(t.ink_strong));
+                    ui.label(RichText::new(trf("hub.n_files", &[("n", &n.to_string()), ("ext", &ext.to_uppercase())])).font(strong(17.0)).color(t.ink_strong));
                     let shown: Vec<String> = self.files.iter().take(3).map(name).collect();
                     let more = if n > 3 { format!("  {}", trf("hub.more", &[("n", &(n - 3).to_string())])) } else { String::new() };
                     ui.label(RichText::new(format!("{}{more}", shown.join("  ·  "))).size(13.0).color(t.muted));
@@ -667,15 +928,19 @@ impl Hub {
         let (line, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
         ui.painter().hline(line.x_range(), line.center().y, t.hairline());
         ui.add_space(10.0);
-        ui.label(RichText::new(tr("hub.convert_to")).font(mono(11.0)).color(t.faint));
+        ui.label(RichText::new(tr("hub.convert_to")).font(FontId::proportional(12.5)).color(t.muted));
         ui.add_space(6.0);
         let mut chosen = None;
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
             for i in routes::targets(&ext) {
                 let route = &routes::ROUTES[i];
-                let more = APPS.iter().find(|a| a.id == route.app).map_or(route.app, |a| a.name);
-                let button = widgets::primary(ui, t, route.label, !self.running).on_hover_text(trf("hub.default_hint", &[("app", more)]));
+                let button = chip(ui, t, &routes::shown_label(route.label), !self.running);
+                // data conversions have no app with more options: no hint for them
+                let button = match APPS.iter().find(|a| a.id == route.app) {
+                    Some(app) => button.on_hover_text(trf("hub.default_hint", &[("app", app.name)])),
+                    None => button,
+                };
                 if button.clicked() {
                     chosen = Some(i);
                 }
@@ -684,23 +949,104 @@ impl Hub {
         if let Some(i) = chosen {
             self.convert(i);
         }
+        // The recipes that take this kind of file.
+        let recipes = self.recipes.accepting(&ext);
+        if !recipes.is_empty() {
+            ui.add_space(12.0);
+            ui.label(RichText::new(tr("hub.or_recipe")).font(FontId::proportional(12.5)).color(t.muted));
+            ui.add_space(6.0);
+            let mut run = None;
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
+                for r in &recipes {
+                    let label = RichText::new(format!("▶ {}", r.name)).font(FontId::proportional(13.0)).color(t.engine_ink);
+                    if ui.add_enabled(!self.running, egui::Button::new(label)).on_hover_text(r.steps.iter().map(|s| s.summary()).collect::<Vec<_>>().join(" → ")).clicked() {
+                        run = Some(r.clone());
+                    }
+                }
+            });
+            if let Some(r) = run {
+                let files: Vec<PathBuf> = self.files.iter().filter(|f| r.accepts(&routes::ext_of(f))).cloned().collect();
+                self.start_recipe(r, files);
+            }
+        }
     }
+}
+
+/// `text` on one line no wider than `max_w`, ending in "…" when it had to be cut (`elided` says so).
+fn one_line(ui: &egui::Ui, text: String, font: FontId, color: Color32, max_w: f32) -> std::sync::Arc<egui::Galley> {
+    let mut job = egui::text::LayoutJob::simple_singleline(text, font, color);
+    job.wrap = egui::text::TextWrapping { max_width: max_w.max(10.0), max_rows: 1, break_anywhere: true, overflow_character: Some('…') };
+    ui.fonts_mut(|f| f.layout_job(job))
 }
 
 fn mono(size: f32) -> FontId {
     FontId::monospace(size)
 }
 
+/// How many rows the format chips take in `width`: each chip is its text (13 px) plus the button padding, 8 px
+/// apart, filled left to right as `horizontal_wrapped` does. Measured with the real font, so a long label in any
+/// language or a narrow window still gets the room it needs.
+fn chip_rows(ui: &egui::Ui, labels: &[String], width: f32) -> usize {
+    let pad = 2.0 * ui.spacing().button_padding.x;
+    let (mut rows, mut x) = (1, 0.0);
+    for label in labels {
+        let w = ui.fonts_mut(|f| f.layout_no_wrap(label.clone(), FontId::proportional(13.0), Color32::WHITE).size().x) + pad;
+        if x > 0.0 && x + w > width {
+            rows += 1;
+            x = 0.0;
+        }
+        x += w + 8.0;
+    }
+    rows
+}
+
+/// A format chip in the drop panel: a grey pill that turns warm white under the pointer.
+fn chip(ui: &mut egui::Ui, t: &Tokens, label: &str, enabled: bool) -> egui::Response {
+    let id = ui.next_auto_id();
+    let over = ui.ctx().read_response(id).is_some_and(|r| r.hovered()) && enabled;
+    let (fill, ink) = if over { (t.invert_bg, t.invert_fg) } else { (t.chip, t.ink) };
+    let b = egui::Button::new(RichText::new(label).font(FontId::proportional(13.0)).color(ink)).fill(fill).stroke(egui::Stroke::NONE).min_size(vec2(0.0, 32.0));
+    ui.add_enabled(enabled, b)
+}
+
+/// A pill-shaped button drawn at `rect`. `solid`: warm white with dark text (or `accent` under the pointer when it
+/// is given); otherwise an outline in `ink`.
+fn pill(ui: &mut egui::Ui, p: &egui::Painter, t: &Tokens, rect: Rect, id: egui::Id, label: &str, solid: bool, ink: Color32, enabled: bool) -> egui::Response {
+    let r = ui.interact(rect, id, if enabled { Sense::click() } else { Sense::hover() });
+    let over = r.hovered() && enabled;
+    if over {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    let round = CornerRadius::same((rect.height() / 2.0) as u8);
+    if !enabled {
+        p.rect(rect, round, t.chip, egui::Stroke::NONE, StrokeKind::Inside);
+        p.text(rect.center(), Align2::CENTER_CENTER, label, FontId::proportional(12.5), t.faint);
+    } else if solid || over {
+        p.rect_filled(rect, round, t.invert_bg);
+        p.text(rect.center(), Align2::CENTER_CENTER, label, strong(12.5), t.invert_fg);
+    } else {
+        p.rect(rect, round, Color32::TRANSPARENT, egui::Stroke::new(1.0, t.line_strong), StrokeKind::Inside);
+        p.text(rect.center(), Align2::CENTER_CENTER, label, strong(12.5), ink);
+    }
+    r
+}
+
+/// The width a pill needs for `label`.
+fn pill_w(ui: &egui::Ui, label: &str) -> f32 {
+    ui.painter().layout_no_wrap(label.to_owned(), strong(12.5), Color32::WHITE).size().x + 30.0
+}
+
 /// A text link in the footer whose right edge is at `right`; opens `url` in the browser. Returns its left edge.
 fn footer_link(ui: &mut egui::Ui, t: &Tokens, bar: Rect, right: f32, label: &str, url: &str) -> f32 {
-    let galley = ui.painter().layout_no_wrap(label.to_owned(), mono(11.0), t.faint);
+    let galley = ui.painter().layout_no_wrap(label.to_owned(), FOOT(), t.faint);
     let rect = Rect::from_min_size(pos2(right - galley.size().x, bar.top()), vec2(galley.size().x, bar.height()));
     let resp = ui.interact(rect, ui.scope_id().with(("footer-link", url)), Sense::click());
-    let color = if resp.hovered() { t.ink_strong } else { t.faint };
+    let color = if resp.hovered() { t.ink_strong } else { t.engine_ink };
     if resp.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
-    ui.painter().text(pos2(rect.left(), bar.center().y), Align2::LEFT_CENTER, label, mono(11.0), color);
+    ui.painter().text(pos2(rect.left(), bar.center().y), Align2::LEFT_CENTER, label, FOOT(), color);
     if resp.hovered() {
         ui.painter().hline(rect.x_range(), bar.center().y + 8.0, egui::Stroke::new(1.0, color));
     }
@@ -708,6 +1054,11 @@ fn footer_link(ui: &mut egui::Ui, t: &Tokens, bar: Rect, right: f32, label: &str
         ui.ctx().open_url(egui::OpenUrl::new_tab(url));
     }
     rect.left()
+}
+
+/// The apps in `APPS` order that have a pack in the release and no program on this PC.
+fn missing_apps(found: &[Option<PathBuf>], in_release: impl Fn(&str) -> bool) -> Vec<usize> {
+    (0..APPS.len()).filter(|&i| APPS[i].pack && found[i].is_none() && in_release(APPS[i].id)).collect()
 }
 
 fn human_size(bytes: u64) -> String {
@@ -733,100 +1084,181 @@ fn kind_color(ext: &str) -> Color32 {
     }
 }
 
-/// The file's icon: a tinted square with the extension, with a second sheet behind it for several files.
+/// The file's icon: a rounded tile with the extension in its colour, with a second tile behind it for several files.
 fn file_tile(ui: &mut egui::Ui, t: &Tokens, ext: &str, count: usize) {
-    let (rect, _) = ui.allocate_exact_size(vec2(84.0, 84.0), Sense::hover());
-    let tile = rect.shrink2(vec2(6.0, 6.0));
+    let (rect, _) = ui.allocate_exact_size(vec2(60.0, 66.0), Sense::hover());
+    let tile = Rect::from_min_size(rect.min + vec2(4.0, 8.0), vec2(48.0, 56.0));
     let color = kind_color(ext);
     let p = ui.painter();
     if count > 1 {
-        let back = tile.translate(vec2(6.0, -6.0));
-        p.rect_filled(back, CornerRadius::ZERO, t.sunken);
-        p.rect_stroke(back, CornerRadius::ZERO, egui::Stroke::new(1.0, color.gamma_multiply(0.55)), StrokeKind::Inside);
+        p.rect_filled(tile.translate(vec2(6.0, -6.0)), CornerRadius::same(9), t.chip.gamma_multiply(0.6));
     }
-    p.rect_filled(tile, CornerRadius::ZERO, t.bg.lerp_to_gamma(color, 0.18));
-    p.rect_stroke(tile, CornerRadius::ZERO, egui::Stroke::new(1.5, color), StrokeKind::Inside);
-    // Folded corner.
-    let fold = 14.0;
-    let (a, b, c) = (pos2(tile.right() - fold, tile.top()), pos2(tile.right(), tile.top() + fold), pos2(tile.right() - fold, tile.top() + fold));
-    p.add(egui::Shape::convex_polygon(vec![a, b, c], color.gamma_multiply(0.6), egui::Stroke::NONE));
-    p.text(tile.center() + vec2(0.0, 4.0), Align2::CENTER_CENTER, ext.to_uppercase(), FontId::monospace(if ext.len() > 4 { 14.0 } else { 18.0 }), color);
+    p.rect_filled(tile, CornerRadius::same(9), t.chip);
+    p.text(tile.center(), Align2::CENTER_CENTER, ext.to_uppercase(), mono(if ext.len() > 4 { 10.0 } else { 12.0 }), color);
 }
 
-fn section_label(ui: &mut egui::Ui, t: &Tokens, label: &str, n: usize) {
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 44.0), Sense::hover());
-    let p = ui.painter();
-    p.text(pos2(rect.left() + PAD, rect.bottom() - 12.0), Align2::LEFT_BOTTOM, format!("{} · {n}", label.to_uppercase()), mono(11.0), t.faint);
-    p.hline(rect.x_range(), rect.bottom() - 0.5, t.hairline());
+/// «SwapCraft by voidflare»: «Swap» in the text colour, «Craft» shading through the voidflare indigos letter by
+/// letter, and «by voidflare» small underneath. `left` is the left edge, centred on `left.y`. Returns the area used.
+fn wordmark(p: &egui::Painter, t: &Tokens, left: egui::Pos2) -> Rect {
+    let big = strong(26.0);
+    let swap = p.layout_no_wrap("Swap".to_owned(), big.clone(), t.ink_strong);
+    let by = p.layout_no_wrap("by voidflare".to_owned(), FontId::proportional(12.0), t.muted);
+    let size = swap.size();
+    let gap = 1.0;
+    let top = left.y - (size.y + gap + by.size().y) / 2.0;
+    p.galley(pos2(left.x, top), swap, t.ink_strong);
+    let (from, to) = if t.dark { (Color32::from_rgb(0x81, 0x8c, 0xf8), Color32::from_rgb(0xc7, 0xd2, 0xfe)) } else { (Color32::from_rgb(0x43, 0x38, 0xca), Color32::from_rgb(0x63, 0x66, 0xf1)) };
+    let mut x = left.x + size.x;
+    let craft = ["C", "r", "a", "f", "t"];
+    for (i, ch) in craft.iter().enumerate() {
+        let color = from.lerp_to_gamma(to, i as f32 / (craft.len() - 1) as f32);
+        let g = p.layout_no_wrap((*ch).to_owned(), big.clone(), color);
+        let w = g.size().x;
+        p.galley(pos2(x, top), g, color);
+        x += w;
+    }
+    let by_size = by.size();
+    p.galley(pos2(left.x + 1.0, top + size.y + gap), by, t.muted);
+    Rect::from_min_max(pos2(left.x, top), pos2(x.max(left.x + by_size.x), top + size.y + gap + by_size.y))
+}
+
+/// The footer's type.
+#[allow(non_snake_case)]
+fn FOOT() -> FontId {
+    FontId::proportional(12.0)
+}
+
+fn section_label(ui: &mut egui::Ui, t: &Tokens, label: &str, n: usize) -> Rect {
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::hover());
+    ui.painter().text(pos2(rect.left() + PAD, rect.bottom() - 12.0), Align2::LEFT_BOTTOM, format!("{label} · {n}"), FontId::proportional(13.0), t.muted);
+    rect
 }
 
 impl Hub {
     fn header(&mut self, ui: &mut egui::Ui, t: &Tokens) {
-        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), BAR_H + 8.0), Sense::hover());
-        let c = pos2(rect.left() + PAD, rect.center().y);
+        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), BAR_H + 20.0), Sense::hover());
+        let c = pos2(rect.left() + PAD, rect.center().y + 4.0);
         // the gear sits in the top right corner; the tagline gives way to it
         let gear = Rect::from_center_size(pos2(rect.right() - PAD - 14.0, c.y), vec2(32.0, 32.0));
         if !self.settings.show_welcome() && settings::gear_button(ui, t, gear) {
             self.settings.open();
         }
+        let w = self.mark.paint(ui.painter(), c.x, c.y, 44.0);
+        let word = wordmark(ui.painter(), t, pos2(c.x + w + 12.0, c.y));
+        // Apps | Recipes: pills right of the wordmark.
+        let mut x = word.right() + 32.0;
+        for (tab, label) in [(Tab::Apps, tr("hub.tab_apps")), (Tab::Recipes, tr("hub.tab_recipes"))] {
+            let galley = ui.painter().layout_no_wrap(label.clone(), FontId::proportional(13.5), t.ink);
+            let r = Rect::from_min_size(pos2(x, c.y - 15.0), vec2(galley.size().x + 28.0, 30.0));
+            let resp = ui.interact(r, ui.scope_id().with(("tab", label.as_str())), Sense::click());
+            let on = self.tab == tab;
+            let p = ui.painter();
+            if on {
+                p.rect_filled(r, CornerRadius::same(15), t.chip);
+            }
+            let color = if on || resp.hovered() { t.ink_strong } else { t.muted };
+            p.text(r.center(), Align2::CENTER_CENTER, &label, if on { strong(13.5) } else { FontId::proportional(13.5) }, color);
+            if resp.hovered() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            }
+            if resp.clicked() {
+                self.tab = tab;
+            }
+            x = r.right() + 4.0;
+        }
         let p = ui.painter();
-        let w = self.flame.paint(p, c.x, c.y, 30.0, t.dark);
-        p.text(pos2(c.x + w + 12.0, c.y), Align2::LEFT_CENTER, "voidflare", FontId::proportional(22.0), t.ink_strong);
-        p.text(
-            pos2(gear.left() - 16.0, c.y),
-            Align2::RIGHT_CENTER,
-            "CRAFT YOUR CONVERSION, ALWAYS OFFLINE",
-            mono(11.0),
-            t.faint,
-        );
-        p.hline(rect.x_range(), rect.bottom() - 0.5, t.hairline());
+        // The tagline gives way to the tabs in a narrow window.
+        let tagline = "Craft your conversion, always offline.";
+        let tag_w = p.layout_no_wrap(tagline.to_owned(), FontId::proportional(13.0), t.muted).size().x;
+        if gear.left() - 16.0 - tag_w > x + 24.0 {
+            p.text(pos2(gear.left() - 16.0, c.y), Align2::RIGHT_CENTER, tagline, FontId::proportional(13.0), t.muted);
+        }
+    }
+
+    /// Shows when two or more apps are missing (with one, its card has INSTALL), nothing is running and no search
+    /// narrows what is on screen.
+    fn install_all_button(&mut self, ui: &mut egui::Ui, t: &Tokens, heading: Rect) {
+        let missing: Vec<usize> = self.missing().into_iter().filter(|&i| !self.busy(i)).collect();
+        if missing.len() < 2 || !self.query.trim().is_empty() {
+            return;
+        }
+        let size = human_size(self.download_size(&missing));
+        let room = Rect::from_min_max(pos2(heading.left() + PAD, heading.bottom() - 36.0), pos2(heading.right() - PAD, heading.bottom() - 6.0));
+        let mut row = ui.new_child(UiBuilder::new().max_rect(room).layout(Layout::right_to_left(Align::Center)));
+        let label = trf("hub.install_all", &[("n", &missing.len().to_string())]);
+        let b = egui::Button::new(RichText::new(label).font(strong(12.5)).color(t.invert_fg)).fill(t.invert_bg);
+        if row.add(b).on_hover_text(trf("hub.install_all_hint", &[("size", &size)])).clicked() {
+            let ctx = ui.ctx().clone();
+            self.install_all(&ctx);
+        }
     }
 
     fn toolbar(&mut self, ui: &mut egui::Ui, t: &Tokens) {
         let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), BAR_H), Sense::hover());
         let mut bar = ui.new_child(UiBuilder::new().max_rect(rect.shrink2(vec2(PAD, 0.0))).layout(Layout::left_to_right(Align::Center)));
         bar.spacing_mut().item_spacing.x = 12.0;
-        bar.add(egui::TextEdit::singleline(&mut self.query).hint_text(tr("hub.search")).desired_width(260.0).margin(vec2(10.0, 7.0)));
-        // UPDATE ALL shows only when two or more installed apps have an update (with one, its card has UPDATE)
-        let n_update = self.updatable().len();
-        let queued = !self.queue.is_empty() || self.job.as_ref().is_some_and(|j| !j.removing && self.status[j.app] == Some(Status::UpdateAvailable));
-        let mut go_update_all = false;
+        // UPDATE ALL shows only when two or more installed apps have an update (with one, its card has UPDATE) and
+        // are not in line already. CANCEL ALL shows while two or more downloads are running or waiting.
+        let n_update = self.updatable().into_iter().filter(|&i| !self.busy(i)).count();
+        let cancellable = self.pending_downloads() >= 2;
+        let (mut go_update_all, mut go_cancel_all) = (false, false);
+        let before = (self.view, self.sort);
         bar.with_layout(Layout::right_to_left(Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = 8.0;
-            ui.selectable_value(&mut self.view, View::List, RichText::new(tr("hub.list")).font(mono(11.0)));
-            ui.selectable_value(&mut self.view, View::Grid, RichText::new(tr("hub.grid")).font(mono(11.0)));
+            ui.selectable_value(&mut self.view, View::List, RichText::new(tr("hub.list")).font(FontId::proportional(13.0)));
+            ui.selectable_value(&mut self.view, View::Grid, RichText::new(tr("hub.grid")).font(FontId::proportional(13.0)));
             ui.add_space(8.0);
             let (asc, desc) = (tr("hub.sort_az"), tr("hub.sort_za"));
-            let label = if self.sort == Sort::NameAsc { asc.to_uppercase() } else { desc.to_uppercase() };
-            egui::ComboBox::from_id_salt("sort").selected_text(RichText::new(label).font(mono(11.0))).show_ui(ui, |ui| {
+            let label = if self.sort == Sort::NameAsc { asc.clone() } else { desc.clone() };
+            egui::ComboBox::from_id_salt("sort").selected_text(RichText::new(label).font(FontId::proportional(13.0))).show_ui(ui, |ui| {
                 ui.selectable_value(&mut self.sort, Sort::NameAsc, asc);
                 ui.selectable_value(&mut self.sort, Sort::NameDesc, desc);
             });
-            if n_update >= 2 && !queued && self.job.is_none() {
+            if cancellable {
+                ui.add_space(8.0);
+                if ui.add(egui::Button::new(RichText::new(tr("hub.cancel_all")).font(strong(12.5)))).clicked() {
+                    go_cancel_all = true;
+                }
+            }
+            if n_update >= 2 {
                 ui.add_space(8.0);
                 let label = trf("hub.update_all", &[("n", &n_update.to_string())]);
-                let b = egui::Button::new(RichText::new(label).font(mono(11.0)).color(t.invert_fg)).fill(t.invert_bg);
+                let b = egui::Button::new(RichText::new(label).font(strong(12.5)).color(t.invert_fg)).fill(t.invert_bg);
                 if ui.add(b).on_hover_text(tr("hub.update_all_hint")).clicked() {
                     go_update_all = true;
                 }
             }
+            // added last, laid out from the left: the search box gets the room the others leave, up to 260
+            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                let width = ui.available_width().min(260.0);
+                ui.add(egui::TextEdit::singleline(&mut self.query).hint_text(tr("hub.search")).font(FontId::proportional(13.5)).desired_width(width).margin(vec2(14.0, 8.0)));
+            });
         });
+        if (self.view, self.sort) != before {
+            save_view(self.view, self.sort);
+        }
+        if go_cancel_all {
+            self.cancel_all();
+        }
         if go_update_all {
             let ctx = ui.ctx().clone();
             self.update_all(&ctx);
         }
-        ui.painter().hline(rect.x_range(), rect.bottom() - 0.5, t.hairline());
     }
 
     fn footer(&mut self, ui: &mut egui::Ui, t: &Tokens) {
         let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), FOOTER_H), Sense::hover());
-        let p = ui.painter();
-        p.hline(rect.x_range(), rect.top() + 0.5, t.hairline());
-        p.text(pos2(rect.left() + PAD, rect.center().y), Align2::LEFT_CENTER, "VOIDFLARE.APP", mono(11.0), t.faint);
+        ui.painter().hline(rect.x_range(), rect.top() + 0.5, egui::Stroke::new(1.0, t.line));
+        // Our site, a link like the ArtCraft one on the right.
+        const SITE: &str = "swapcraft.voidflare.app";
+        let site_w = ui.painter().layout_no_wrap(SITE.to_owned(), FOOT(), t.faint).size().x;
+        let site_left = rect.left() + PAD;
+        footer_link(ui, t, rect, site_left + site_w, SITE, "https://swapcraft.voidflare.app/");
+        let site = Rect::from_min_size(pos2(site_left, rect.top()), vec2(site_w, rect.height()));
 
         // Updates: only on a click, and the label says what the click will do.
         let (label, color, hint): (String, Color32, String) = match &self.upd {
-            Upd::Idle => (tr("hub.upd_check"), t.faint, tr("hub.upd_check_hint")),
+            Upd::Idle => (tr("hub.upd_check"), t.muted, tr("hub.upd_check_hint")),
             Upd::Checking => (tr("hub.upd_checking"), t.faint, String::new()),
             Upd::UpToDate => (tr("hub.upd_uptodate"), t.good, String::new()),
             Upd::Available(r) => match r.update_zip() {
@@ -838,12 +1270,13 @@ impl Hub {
             Upd::Failed(msg) => (trf("hub.upd_failed", &[("msg", &msg.chars().take(70).collect::<String>())]), t.bad, String::new()),
         };
         let clickable = !matches!(self.upd, Upd::Checking | Upd::Downloading(..));
-        let x = rect.left() + PAD + 130.0;
-        let galley = ui.painter().layout_no_wrap(label.clone(), mono(11.0), color);
+        // Right after the site's name, with the same gap at any length of it.
+        let x = site.right() + 24.0;
+        let galley = ui.painter().layout_no_wrap(label.clone(), FOOT(), color);
         let action = Rect::from_min_size(pos2(x, rect.top()), vec2(galley.size().x, rect.height()));
         let resp = ui.interact(action, ui.scope_id().with("update-action"), if clickable { Sense::click() } else { Sense::hover() });
         let shown = if resp.hovered() && clickable { t.ink_strong } else { color };
-        ui.painter().text(pos2(x, rect.center().y), Align2::LEFT_CENTER, &label, mono(11.0), shown);
+        ui.painter().text(pos2(x, rect.center().y), Align2::LEFT_CENTER, &label, FOOT(), shown);
         if resp.hovered() && clickable {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
             ui.painter().hline(action.x_range(), rect.center().y + 8.0, egui::Stroke::new(1.0, shown));
@@ -869,11 +1302,11 @@ impl Hub {
         // The switch for the check at start, right after the update label.
         let auto_label = if self.auto_on { tr("hub.auto_on") } else { tr("hub.auto_off") };
         let auto_x = x + galley.size().x + 24.0;
-        let auto_w = ui.painter().layout_no_wrap(auto_label.clone(), mono(11.0), t.faint).size().x;
+        let auto_w = ui.painter().layout_no_wrap(auto_label.clone(), FOOT(), t.faint).size().x;
         let auto_rect = Rect::from_min_size(pos2(auto_x, rect.top()), vec2(auto_w, rect.height()));
         let auto_resp = ui.interact(auto_rect, ui.scope_id().with("auto-check"), Sense::click());
-        let auto_color = if auto_resp.hovered() { t.ink_strong } else { t.faint };
-        ui.painter().text(pos2(auto_x, rect.center().y), Align2::LEFT_CENTER, &auto_label, mono(11.0), auto_color);
+        let auto_color = if auto_resp.hovered() { t.ink_strong } else { t.muted };
+        ui.painter().text(pos2(auto_x, rect.center().y), Align2::LEFT_CENTER, &auto_label, FOOT(), auto_color);
         if auto_resp.hovered() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }
@@ -883,10 +1316,20 @@ impl Hub {
             update::set_auto(self.auto_on);
         }
 
-        let p = ui.painter();
-        match &self.notice {
+        match self.notice.as_ref().map(Said::text) {
             Some(msg) => {
-                p.text(pos2(rect.right() - PAD, rect.center().y), Align2::RIGHT_CENTER, msg, mono(11.0), t.bad);
+                // in the room left of the update controls: cut with "…" when the window is narrow, whole on hover
+                let room = rect.right() - PAD - (auto_x + auto_w) - 24.0;
+                if room > 40.0 {
+                    let galley = one_line(ui, msg.clone(), FOOT(), t.bad, room);
+                    let at = pos2(rect.right() - PAD - galley.size().x, rect.center().y - galley.size().y / 2.0);
+                    let cut = galley.elided;
+                    let area = Rect::from_min_size(at, galley.size());
+                    ui.painter().galley(at, galley, t.bad);
+                    if cut {
+                        ui.interact(area, ui.scope_id().with("footer-notice"), Sense::hover()).on_hover_text(msg);
+                    }
+                }
             }
             None => {
                 // Right to left: the link to ArtCraft, then the version. In a narrow window they give way to the update
@@ -894,12 +1337,12 @@ impl Hub {
                 let room = rect.right() - PAD - (auto_x + auto_w) - 24.0;
                 // widths are measured, because the text is longer in some languages
                 let (built, version) = (tr("hub.built_on"), trf("hub.version_line", &[("v", env!("CARGO_PKG_VERSION"))]));
-                let built_w = ui.painter().layout_no_wrap(built.clone(), mono(11.0), t.faint).size().x;
-                let version_w = ui.painter().layout_no_wrap(version.clone(), mono(11.0), t.faint).size().x;
+                let built_w = ui.painter().layout_no_wrap(built.clone(), FOOT(), t.faint).size().x;
+                let version_w = ui.painter().layout_no_wrap(version.clone(), FOOT(), t.faint).size().x;
                 if room > built_w + 10.0 {
                     let link = footer_link(ui, t, rect, rect.right() - PAD, &built, "https://getartcraft.com");
                     if room > built_w + version_w + 30.0 {
-                        ui.painter().text(pos2(link - 14.0, rect.center().y), Align2::RIGHT_CENTER, version, mono(11.0), t.faint);
+                        ui.painter().text(pos2(link - 14.0, rect.center().y), Align2::RIGHT_CENTER, version, FOOT(), t.faint);
                     }
                 }
             }
@@ -907,16 +1350,15 @@ impl Hub {
     }
 
     fn grid(&mut self, ui: &mut egui::Ui, t: &Tokens, group: &[usize]) {
-        let width = ui.available_width();
-        let cols = ((width / CARD_MIN_W).floor() as usize).max(1);
-        // Neighbouring cards share one hairline, so each is one pixel wider than its slot.
-        let card_w = (width + (cols as f32 - 1.0)) / cols as f32;
+        let width = ui.available_width() - 2.0 * PAD;
+        let cols = (((width + GAP) / (CARD_MIN_W + GAP)).floor() as usize).max(1);
+        let card_w = (width - GAP * (cols as f32 - 1.0)) / cols as f32;
         let rows = group.len().div_ceil(cols);
-        let height = rows as f32 * (CARD_H - 1.0) + 1.0;
-        let (area, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
+        let height = rows as f32 * (CARD_H + GAP) - GAP;
+        let (area, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
         for (n, &i) in group.iter().enumerate() {
             let (row, col) = (n / cols, n % cols);
-            let min = area.min + vec2(col as f32 * (card_w - 1.0), row as f32 * (CARD_H - 1.0));
+            let min = area.min + vec2(PAD + col as f32 * (card_w + GAP), row as f32 * (CARD_H + GAP));
             self.card(ui, t, i, Rect::from_min_size(min, vec2(card_w, CARD_H)));
         }
     }
@@ -925,65 +1367,58 @@ impl Hub {
         let app = &APPS[i];
         let ready = self.found[i].is_some();
         let resp = ui.interact(rect, ui.scope_id().with(("card", app.id)), if ready { Sense::click() } else { Sense::hover() });
-        let hovered = resp.hovered();
-        if ready && hovered {
+        // test hook, like VOIDFLARE_HUB_TAB: VOIDFLARE_HUB_HOVER=<app id> draws that card as if the pointer were on it
+        let forced = std::env::var("VOIDFLARE_HUB_HOVER").is_ok_and(|v| v == app.id);
+        let hovered = resp.hovered() || ui.rect_contains_pointer(rect) || forced;
+        if ready && resp.hovered() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }
-        let lift = ui.ctx().animate_bool_with_time(ui.scope_id().with(("lift", app.id)), hovered, 0.25);
+        let lift = ui.ctx().animate_bool_with_time(ui.scope_id().with(("lift", app.id)), hovered, 0.2);
         let color = rgb(app.color);
         // Apps that are not available are drawn in greys, and in colour while the pointer is over them.
         let accent = if ready { color } else { t.muted.lerp_to_gamma(color, lift) };
 
-        let p = ui.painter_at(rect);
-        p.rect(rect, CornerRadius::ZERO, t.bg.lerp_to_gamma(accent, 0.05 * lift).gamma_multiply(0.86), t.hairline(), StrokeKind::Inside);
-        if t.dark {
-            fx::radial(&p, self.torch.pos, 160.0, accent, 0.10 * lift * self.torch.power);
-            self.torch.border(&p, rect, None, accent, 6.0, 0.0, 170.0);
-        }
-        if lift > 0.0 {
-            let inside = rect.shrink(1.0);
-            p.rect_filled(Rect::from_min_size(inside.min, vec2(inside.width() * lift, 2.0)), CornerRadius::ZERO, accent);
-        }
-
-        // Top strip: the engine, and the status.
-        let strip = Rect::from_min_size(rect.min, vec2(rect.width(), STRIP_H));
-        p.hline(strip.x_range(), strip.bottom() - 0.5, t.hairline());
-        p.text(
-            pos2(rect.left() + PAD, strip.center().y),
-            Align2::LEFT_CENTER,
-            trf("hub.engine", &[("name", &app.engine.to_uppercase())]),
-            mono(11.0),
-            if ready || hovered { t.muted } else { t.faint },
+        // The card lights up in the app's own colour: a tint, the border, and a bar along the top.
+        let p = ui.painter_at(rect.expand(1.0));
+        p.rect(
+            rect,
+            CornerRadius::same(12),
+            t.card.lerp_to_gamma(accent, 0.07 * lift),
+            egui::Stroke::new(1.0, t.line.lerp_to_gamma(accent, 0.55 * lift)),
+            StrokeKind::Inside,
         );
-        let (status, status_color) = self.status_text(t, i);
-        p.text(pos2(rect.right() - PAD, strip.center().y), Align2::RIGHT_CENTER, status, mono(11.0), status_color);
+        if lift > 0.0 {
+            let w = (rect.width() - 24.0) * lift;
+            p.rect_filled(Rect::from_min_size(pos2(rect.center().x - w / 2.0, rect.top()), vec2(w, 2.0)), CornerRadius::same(1), accent);
+        }
+        let inner = rect.shrink(18.0);
 
         // Icon, name and tagline.
-        let tile = Rect::from_min_size(pos2(rect.left() + PAD, strip.bottom() + 18.0 - 4.0 * lift), vec2(64.0, 64.0));
+        let tile = Rect::from_min_size(inner.min, vec2(48.0, 48.0));
         let tint = if ready { Color32::WHITE } else { Color32::from_gray(150).lerp_to_gamma(Color32::WHITE, lift) };
-        self.icons.paint(&p, i, tile, tint, t.line_strong);
+        self.icons.paint(&p, i, tile, tint, t.line);
         let text_x = tile.right() + 14.0;
-        let text_w = rect.right() - PAD - text_x;
-        p.text(pos2(text_x, tile.center().y - 11.0), Align2::LEFT_CENTER, app.name, FontId::proportional(20.0), t.ink_strong);
+        let text_w = inner.right() - text_x;
+        p.text(pos2(text_x, tile.center().y - 10.0), Align2::LEFT_CENTER, app.name, strong(16.5), t.ink_strong);
         let tagline = clipped(&app.tagline(), FontId::proportional(13.0), t.muted, text_w, 1);
-        p.galley(pos2(text_x, tile.center().y + 6.0), p.layout_job(tagline), t.muted);
+        p.galley(pos2(text_x, tile.center().y + 2.0), p.layout_job(tagline), t.muted);
 
-        // Description.
-        let blurb = clipped(&app.blurb(), FontId::proportional(12.5), t.muted, rect.width() - 2.0 * PAD, 3);
-        p.galley(pos2(rect.left() + PAD, tile.bottom() + 18.0), p.layout_job(blurb), t.muted);
+        // Description, two lines at most.
+        let blurb = clipped(&app.blurb(), FontId::proportional(12.5), t.muted, inner.width(), 2);
+        p.galley(pos2(inner.left(), tile.bottom() + 12.0), p.layout_job(blurb), t.muted);
 
-        // Where the engine comes from, in small print above the buttons.
-        let button = Rect::from_min_size(pos2(rect.left() + PAD, rect.bottom() - PAD - 32.0), vec2(112.0, 32.0));
+        // The foot: the engine and its status on the left, the actions on the right.
+        let foot_y = inner.bottom() - 15.0;
+        let button_h = 30.0;
         let ctx = ui.ctx().clone();
-        let working = self.job.as_ref().is_some_and(|j| j.app == i);
-        let busy_elsewhere = self.job.is_some() && !working;
+        let working = self.busy(i);
+        // Where the engine comes from, in small print above the foot.
         let line = if working { self.job_line(i) } else { self.source_line(i) };
         if let Some((text, warn)) = line {
-            let color = if warn { t.bad } else if working { t.accent_ink } else { t.faint };
-            p.text(pos2(rect.left() + PAD, button.top() - 16.0), Align2::LEFT_CENTER, text, mono(10.5), color);
+            let color = if warn { t.bad } else if working { t.engine_ink } else { t.faint };
+            p.text(pos2(inner.left(), foot_y - 26.0), Align2::LEFT_CENTER, text, mono(10.5), color);
         }
 
-        // Action. The buttons are their own click targets above the card, so a click on them never launches the app.
         let scope = ui.scope_id();
         let id = |what: &str| scope.with((what, app.id));
         let mut handled = false;
@@ -993,48 +1428,54 @@ impl Hub {
             let color = if r.hovered() { t.ink_strong } else { base };
             if r.hovered() {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-                p.hline(rect.x_range(), rect.center().y + 8.0, egui::Stroke::new(1.0, color));
             }
-            p.text(rect.center(), Align2::CENTER_CENTER, label, mono(11.0), color);
+            p.text(rect.center(), Align2::CENTER_CENTER, label, FontId::proportional(12.5), color);
             r.clicked()
         };
+        // the right edge of the room left for the engine text in the foot
+        let mut actions_left: f32;
         if working {
-            let job = self.job.as_ref().expect("working implies a job");
-            let cancel_w = if job.removing { 0.0 } else { 70.0 };
-            let bar = Rect::from_min_size(pos2(rect.left() + PAD, button.center().y - 3.0), vec2(rect.width() - 2.0 * PAD - cancel_w, 6.0));
-            p.rect_filled(bar, CornerRadius::ZERO, t.sunken);
-            let frac = if job.total > 0 { (job.done as f32 / job.total as f32).clamp(0.0, 1.0) } else { 0.0 };
-            p.rect_filled(Rect::from_min_size(bar.min, vec2(bar.width() * frac, bar.height())), CornerRadius::ZERO, accent);
-            if !job.removing {
-                let cancel_rect = Rect::from_min_size(pos2(rect.right() - PAD - cancel_w + 8.0, button.top()), vec2(cancel_w - 8.0, button.height()));
+            // no job yet: the app is waiting for its turn, with an empty bar
+            let (removing, frac) = self.job(i).map_or((false, 0.0), |j| (j.removing, if j.total > 0 { (j.done as f32 / j.total as f32).clamp(0.0, 1.0) } else { 0.0 }));
+            let cancel_w = if removing { 0.0 } else { 70.0 };
+            let bar = Rect::from_min_size(pos2(inner.left(), foot_y - 2.0), vec2(inner.width() - cancel_w, 4.0));
+            p.rect_filled(bar, CornerRadius::same(2), t.chip);
+            p.rect_filled(Rect::from_min_size(bar.min, vec2(bar.width() * frac, bar.height())), CornerRadius::same(2), accent);
+            if !removing {
+                let cancel_rect = Rect::from_min_size(pos2(inner.right() - cancel_w + 8.0, foot_y - button_h / 2.0), vec2(cancel_w - 8.0, button_h));
                 act_cancel = small_link(ui, &p, cancel_rect, "cancel", &tr("hub.cancel"), t.muted);
             }
+            actions_left = inner.left();
             handled = true;
         } else if ready {
             let managed = self.installed[i].is_some();
-            let over = ui.rect_contains_pointer(button);
-            let fill = if over { t.invert_bg.lerp_to_gamma(accent, 0.35) } else { t.invert_bg };
-            p.rect_filled(button, CornerRadius::ZERO, fill);
-            p.text(button.center(), Align2::CENTER_CENTER, tr("hub.open"), mono(12.0), t.invert_fg);
+            let open = tr("hub.open");
+            let ow = pill_w(ui, &open).max(72.0);
+            let open_rect = Rect::from_min_size(pos2(inner.right() - ow, foot_y - button_h / 2.0), vec2(ow, button_h));
+            // the open pill fills in when the card is under the pointer; a click anywhere on the card opens the app
+            let r = pill(ui, &p, t, open_rect, id("open"), &open, hovered, t.ink_strong, true);
+            if r.clicked() {
+                self.launch(i);
+                handled = true;
+            }
+            actions_left = open_rect.left() - 8.0;
             if managed {
-                if let Some(label) = self.fix_label(i).filter(|_| !busy_elsewhere) {
-                    let upd = Rect::from_min_size(pos2(button.right() + 8.0, button.top()), vec2(100.0, 32.0));
-                    let r = ui.interact(upd, id("update"), Sense::click());
-                    p.rect(upd, CornerRadius::ZERO, Color32::TRANSPARENT, egui::Stroke::new(1.0, if r.hovered() { t.accent_ink } else { t.line_strong }), StrokeKind::Inside);
-                    p.text(upd.center(), Align2::CENTER_CENTER, label, mono(11.0), t.accent_ink);
-                    if r.hovered() {
-                        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-                    }
-                    if r.clicked() {
+                if let Some(label) = self.fix_label(i) {
+                    let uw = pill_w(ui, &label);
+                    let upd = Rect::from_min_size(pos2(actions_left - uw, open_rect.top()), vec2(uw, button_h));
+                    if pill(ui, &p, t, upd, id("update"), &label, false, t.engine_ink, true).clicked() {
                         act_install = true;
                         handled = true;
                     }
+                    actions_left = upd.left() - 8.0;
                 }
+                // Remove sits in the top right corner and shows while the card is under the pointer.
+                let corner_y = rect.top() + 18.0;
                 if self.confirm_remove == Some(i) {
-                    // Compact, so it also fits the narrowest card (320 px) next to OPEN.
-                    let yes = Rect::from_min_size(pos2(rect.right() - PAD - 86.0, button.top()), vec2(42.0, 32.0));
-                    let no = Rect::from_min_size(pos2(rect.right() - PAD - 42.0, button.top()), vec2(42.0, 32.0));
-                    p.text(pos2(yes.left() - 2.0, button.center().y), Align2::RIGHT_CENTER, tr("hub.remove_q"), mono(11.0), t.bad);
+                    let no = Rect::from_min_size(pos2(inner.right() - 32.0, corner_y - 10.0), vec2(32.0, 20.0));
+                    let yes = Rect::from_min_size(pos2(no.left() - 36.0, corner_y - 10.0), vec2(36.0, 20.0));
+                    p.rect_filled(Rect::from_min_max(pos2(yes.left() - 74.0, yes.top() - 2.0), pos2(no.right() + 2.0, no.bottom() + 2.0)), CornerRadius::same(6), t.card);
+                    p.text(pos2(yes.left() - 4.0, corner_y), Align2::RIGHT_CENTER, tr("hub.remove_q"), FontId::proportional(12.5), t.bad);
                     if small_link(ui, &p, yes, "yes", &tr("hub.yes"), t.bad) {
                         act_remove = true;
                     }
@@ -1042,9 +1483,11 @@ impl Hub {
                         self.confirm_remove = None;
                     }
                     handled = true;
-                } else if !busy_elsewhere {
-                    let rm = Rect::from_min_size(pos2(rect.right() - PAD - 56.0, button.top()), vec2(56.0, 32.0));
-                    if small_link(ui, &p, rm, "remove", &tr("hub.remove"), t.faint) {
+                } else if lift > 0.5 {
+                    let label = tr("hub.remove");
+                    let w = ui.painter().layout_no_wrap(label.clone(), FontId::proportional(12.5), t.faint).size().x + 8.0;
+                    let rm = Rect::from_min_size(pos2(inner.right() - w, corner_y - 10.0), vec2(w, 20.0));
+                    if small_link(ui, &p, rm, "remove", &label, t.faint) {
                         self.confirm_remove = Some(i);
                         handled = true;
                     }
@@ -1055,31 +1498,57 @@ impl Hub {
                 Packs::Ready(l) => l.plans.get(app.id).map(|pl| trf("hub.install_size", &[("size", &mb(pl.download_bytes))])),
                 _ => None,
             };
-            let wide = Rect::from_min_size(button.min, vec2(168.0, 32.0));
-            let r = ui.interact(wide, id("install"), if busy_elsewhere { Sense::hover() } else { Sense::click() });
-            let fill = if busy_elsewhere { t.sunken } else if r.hovered() { t.invert_bg.lerp_to_gamma(accent, 0.35) } else { t.invert_bg };
-            p.rect_filled(wide, CornerRadius::ZERO, fill);
             let label = size.unwrap_or_else(|| if matches!(self.packs, Packs::Loading) { tr("hub.loading") } else { tr("hub.install") });
-            p.text(wide.center(), Align2::CENTER_CENTER, label, mono(12.0), if busy_elsewhere { t.faint } else { t.invert_fg });
-            if r.hovered() && !busy_elsewhere {
-                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-            }
+            let w = pill_w(ui, &label);
+            let wide = Rect::from_min_size(pos2(inner.right() - w, foot_y - button_h / 2.0), vec2(w, button_h));
+            let r = pill(ui, &p, t, wide, id("install"), &label, true, t.invert_fg, true);
             let r = match &self.packs {
-                _ if busy_elsewhere => r.on_hover_text(tr("hub.busy")),
                 Packs::Failed(e) => r.on_hover_text(trf("hub.list_failed", &[("err", e)])),
                 _ => r,
             };
-            if !busy_elsewhere && r.clicked() {
+            if r.clicked() {
                 act_install = true;
             }
+            actions_left = wide.left() - 8.0;
             handled = true;
         } else {
-            p.rect(button, CornerRadius::ZERO, Color32::TRANSPARENT, egui::Stroke::new(1.0, t.line), StrokeKind::Inside);
-            p.text(button.center(), Align2::CENTER_CENTER, tr("hub.coming_soon"), mono(11.0), t.faint);
+            let label = tr("hub.coming_soon");
+            let w = pill_w(ui, &label);
+            let soon = Rect::from_min_size(pos2(inner.right() - w, foot_y - button_h / 2.0), vec2(w, button_h));
+            pill(ui, &p, t, soon, id("soon"), &label, false, t.faint, false);
+            actions_left = soon.left() - 8.0;
         }
 
-        if act_cancel && let Some(job) = &self.job {
-            job.cancel.store(true, Ordering::Relaxed);
+        // The engine in violet mono, then its status.
+        if actions_left > inner.left() + 40.0 {
+            let (status, status_color) = self.status_text(t, i);
+            let room = actions_left - inner.left();
+            // one name on the line of the actions; two are stacked around it
+            let mut names = vec![app.engine.to_lowercase()];
+            names.extend(self.second_engine(i).map(str::to_lowercase));
+            let step = 15.0;
+            let top = foot_y - step * (names.len() - 1) as f32 / 2.0;
+            let mut ew: f32 = 0.0;
+            for (n, name) in names.iter().enumerate() {
+                let width = ui.painter().layout_no_wrap(name.clone(), mono(12.0), t.engine_ink).size().x;
+                ew = ew.max(width.min(room));
+                p.text(pos2(inner.left(), top + step * n as f32), Align2::LEFT_CENTER, fit(ui, name, mono(12.0), room), mono(12.0), t.engine_ink);
+            }
+            if self.all_well(i) {
+                // ready: a ticked box beside each engine
+                if room - ew > 20.0 {
+                    for n in 0..names.len() {
+                        tick(&p, pos2(inner.left() + ew + 14.0, top + step * n as f32), status_color);
+                    }
+                }
+            } else if room - ew > 50.0 {
+                let st = fit(ui, &format!("· {status}"), FontId::proportional(12.5), room - ew - 8.0);
+                p.text(pos2(inner.left() + ew + 8.0, foot_y), Align2::LEFT_CENTER, st, FontId::proportional(12.5), status_color);
+            }
+        }
+
+        if act_cancel {
+            self.cancel_app(i);
         }
         if act_remove {
             self.confirm_remove = None;
@@ -1103,8 +1572,11 @@ impl Hub {
 
     /// The word and colour in the card's top-right corner.
     fn status_text(&self, t: &Tokens, i: usize) -> (String, Color32) {
-        if let Some(job) = self.job.as_ref().filter(|j| j.app == i) {
+        if let Some(job) = self.job(i) {
             return (tr(if job.removing { "hub.st_removing" } else { "hub.st_installing" }), t.accent_ink);
+        }
+        if self.queue.contains(&i) {
+            return (tr("hub.st_queued"), t.faint);
         }
         if self.found[i].is_some() {
             return match (&self.health[i], &self.status[i]) {
@@ -1119,14 +1591,17 @@ impl Hub {
 
     /// What a running install is doing, for the card's small print.
     fn job_line(&self, i: usize) -> Option<(String, bool)> {
-        let job = self.job.as_ref().filter(|j| j.app == i)?;
+        if self.queue.contains(&i) {
+            return Some((tr("hub.st_queued"), false));
+        }
+        let job = self.job(i)?;
         if job.removing {
             return Some((tr("hub.job_removing"), false));
         }
         let pct = if job.total > 0 { format!(" {}%", job.done * 100 / job.total) } else { String::new() };
         Some((
             if job.stage == "engine" {
-                trf("hub.job_dl_engine", &[("engine", &APPS[i].engine.to_uppercase()), ("pct", &pct)])
+                trf("hub.job_dl_engine", &[("engine", APPS[i].engine), ("pct", &pct)])
             } else {
                 trf("hub.job_dl_app", &[("pct", &pct)])
             },
@@ -1134,28 +1609,46 @@ impl Hub {
         ))
     }
 
+    /// Installed, with nothing to repair or update and nothing being done to it.
+    fn all_well(&self, i: usize) -> bool {
+        self.found[i].is_some() && self.fix_label(i).is_none() && !self.busy(i)
+    }
+
+    /// The engine travelling inside this app, if the app shows it: always before it is there, and afterwards only if
+    /// the installed copy has it (a pack from before it was added has not).
+    fn second_engine(&self, i: usize) -> Option<&'static str> {
+        let name = APPS[i].with?;
+        let Some(exe) = &self.found[i] else { return Some(name) };
+        let folder = name.to_lowercase();
+        let cli = vf_core::platform::exe(&format!("{folder}-cli"));
+        exe.parent().is_some_and(|dir| dir.join(&folder).join(cli).is_file()).then_some(name)
+    }
+
     /// Small print about the engine: where it comes from now, or where it would come from. The bool marks a warning.
     fn source_line(&self, i: usize) -> Option<(String, bool)> {
         let app = &APPS[i];
-        let engine = app.engine.to_uppercase();
+        let engine = app.engine.to_owned();
+        // With two engines inside, the line says so instead of naming one of them; warnings still name theirs.
+        let two = self.second_engine(i).is_some();
+        let bundled = |key: &str, args: &[(&str, &str)]| if two { tr("hub.src_engines") } else { trf(key, args) };
         if let Some(have) = &self.installed[i] {
             return Some(match (&self.health[i], &have.engine) {
                 (Health::EngineMissing, _) => (trf("hub.src_not_found", &[("engine", &engine)]), true),
                 (Health::EngineUntested { found }, _) => (trf("hub.src_untested", &[("engine", &engine), ("found", &found.to_string())]), true),
-                (_, Some((EngineSource::Bundled, v))) => (trf("hub.src_bundled_v", &[("engine", &engine), ("v", &v.to_string())]), false),
+                (_, Some((EngineSource::Bundled, v))) => (bundled("hub.src_bundled_v", &[("engine", &engine), ("v", &v.to_string())]), false),
                 (_, Some((EngineSource::System { .. }, v))) => (trf("hub.src_uses_v", &[("engine", &engine), ("v", &v.to_string())]), false),
                 _ => return None,
             });
         }
         if self.found[i].is_some() {
-            return Some((trf("hub.src_bundled", &[("engine", &engine)]), false)); // from the full download
+            return Some((bundled("hub.src_bundled", &[("engine", &engine)]), false)); // from the full download
         }
         let Packs::Ready(l) = &self.packs else { return None };
         let pack = l.manifest.packs.iter().find(|p| p.id == app.id)?;
         let plan = l.plans.get(&pack.id)?;
         Some(match (&plan.engine, &pack.engine) {
             (Some(EngineSource::System { version }), _) => (trf("hub.src_will_use", &[("engine", &engine), ("version", &version.to_string())]), false),
-            (Some(EngineSource::Bundled), Some(spec)) => (trf("hub.src_includes", &[("engine", &engine), ("version", &spec.version.to_string())]), false),
+            (Some(EngineSource::Bundled), Some(spec)) => (bundled("hub.src_includes", &[("engine", &engine), ("version", &spec.version.to_string())]), false),
             _ => return None,
         })
     }
@@ -1164,7 +1657,9 @@ impl Hub {
         for &i in group {
             let app = &APPS[i];
             let ready = self.found[i].is_some();
-            let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), ROW_H), if ready { Sense::click() } else { Sense::hover() });
+            let (slot, _) = ui.allocate_exact_size(vec2(ui.available_width(), ROW_H + 6.0), Sense::hover());
+            let rect = Rect::from_min_size(slot.min + vec2(PAD, 0.0), vec2(slot.width() - 2.0 * PAD, ROW_H));
+            let resp = ui.interact(rect, ui.scope_id().with(("row-hit", app.id)), if ready { Sense::click() } else { Sense::hover() });
             let hovered = resp.hovered();
             if ready && hovered {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -1172,27 +1667,32 @@ impl Hub {
             let lift = ui.ctx().animate_bool_with_time(ui.scope_id().with(("row", app.id)), hovered, 0.2);
             let color = rgb(app.color);
             let accent = if ready { color } else { t.muted.lerp_to_gamma(color, lift) };
-            let p = ui.painter_at(rect);
-            p.rect_filled(rect, CornerRadius::ZERO, t.bg.lerp_to_gamma(accent, 0.05 * lift));
-            p.hline(rect.x_range(), rect.bottom() - 0.5, t.hairline());
+            let p = ui.painter_at(rect.expand(1.0));
+            p.rect(
+                rect,
+                CornerRadius::same(12),
+                t.card.lerp_to_gamma(accent, 0.07 * lift),
+                egui::Stroke::new(1.0, t.line.lerp_to_gamma(accent, 0.55 * lift)),
+                StrokeKind::Inside,
+            );
             if lift > 0.0 {
-                p.rect_filled(Rect::from_min_size(rect.min, vec2(2.0, rect.height() * lift)), CornerRadius::ZERO, accent);
+                let h = (rect.height() - 20.0) * lift;
+                p.rect_filled(Rect::from_min_size(pos2(rect.left(), rect.center().y - h / 2.0), vec2(2.0, h)), CornerRadius::same(1), accent);
             }
 
             let tile = Rect::from_center_size(pos2(rect.left() + PAD + 20.0, rect.center().y), vec2(44.0, 44.0));
             let tint = if ready { Color32::WHITE } else { Color32::from_gray(150).lerp_to_gamma(Color32::WHITE, lift) };
-            self.icons.paint(&p, i, tile, tint, t.line_strong);
+            self.icons.paint(&p, i, tile, tint, t.line);
             let x = tile.right() + 14.0;
-            p.text(pos2(x, rect.center().y - 9.0), Align2::LEFT_CENTER, app.name, FontId::proportional(16.0), t.ink_strong);
+            p.text(pos2(x, rect.center().y - 9.0), Align2::LEFT_CENTER, app.name, strong(15.0), t.ink_strong);
             p.text(pos2(x, rect.center().y + 10.0), Align2::LEFT_CENTER, app.tagline(), FontId::proportional(12.5), t.muted);
 
             let (status, status_color) = self.status_text(t, i);
-            let working = self.job.as_ref().is_some_and(|j| j.app == i);
-            let busy_elsewhere = self.job.is_some() && !working;
-            let button = Rect::from_center_size(pos2(rect.right() - PAD - 50.0, rect.center().y), vec2(100.0, 28.0));
+            let working = self.busy(i);
+            let button = Rect::from_center_size(pos2(rect.right() - 18.0 - 40.0, rect.center().y), vec2(80.0, 30.0));
             // INSTALL is wider than OPEN and the REMOVE / UPDATE links sit left of OPEN: the columns of text (status,
             // engine) end where the actions begin, so they never run under them.
-            let links = ready && !working && self.installed[i].is_some() && !busy_elsewhere && rect.width() > 700.0;
+            let links = ready && !working && self.installed[i].is_some() && rect.width() > 700.0;
             let links_w = if !links {
                 0.0
             } else if self.confirm_remove == Some(i) {
@@ -1211,25 +1711,56 @@ impl Hub {
             let engine_x = status_x - 100.0;
             let text_end = rect.left() + 440.0;
             if engine_x > text_end {
-                p.text(pos2(engine_x, rect.center().y), Align2::LEFT_CENTER, app.engine.to_uppercase(), mono(11.0), t.muted);
+                match self.second_engine(i) {
+                    Some(second) => {
+                        let a = p.text(pos2(engine_x, rect.center().y - 8.0), Align2::LEFT_CENTER, app.engine.to_lowercase(), mono(12.0), t.engine_ink);
+                        let b = p.text(pos2(engine_x, rect.center().y + 8.0), Align2::LEFT_CENTER, second.to_lowercase(), mono(12.0), t.engine_ink);
+                        if self.all_well(i) {
+                            let x = a.right().max(b.right()) + 12.0;
+                            tick(&p, pos2(x, a.center().y), status_color);
+                            tick(&p, pos2(x, b.center().y), status_color);
+                        }
+                    }
+                    None => {
+                        let a = p.text(pos2(engine_x, rect.center().y), Align2::LEFT_CENTER, app.engine.to_lowercase(), mono(12.0), t.engine_ink);
+                        if self.all_well(i) {
+                            tick(&p, pos2(a.right() + 12.0, a.center().y), status_color);
+                        }
+                    }
+                }
             }
-            if status_x > text_end {
-                p.text(pos2(status_x, rect.center().y), Align2::LEFT_CENTER, status, mono(11.0), status_color);
+            // where the engines show their ticks, the word is not repeated
+            let ticked = engine_x > text_end && self.all_well(i);
+            // a waiting app says so beside its CANCEL, in words too long for this column
+            if status_x > text_end && !ticked && !self.queue.contains(&i) {
+                p.text(pos2(status_x, rect.center().y), Align2::LEFT_CENTER, status, FontId::proportional(12.5), status_color);
             }
             let ctx = ui.ctx().clone();
             let (mut act_install, mut act_remove, mut handled) = (false, false, false);
             if working {
                 let line = self.job_line(i).map(|(s, _)| s).unwrap_or_default();
-                p.text(pos2(button.right(), rect.center().y), Align2::RIGHT_CENTER, line, mono(10.5), t.accent_ink);
-                let r = ui.interact(button, ui.scope_id().with(("cancel-row", app.id)), Sense::click());
-                if !self.job.as_ref().is_some_and(|j| j.removing) && r.clicked() && let Some(job) = &self.job {
-                    job.cancel.store(true, Ordering::Relaxed);
+                let removing = self.job(i).is_some_and(|j| j.removing);
+                let text_right = if removing { button.right() } else { button.left() - 8.0 };
+                p.text(pos2(text_right, rect.center().y), Align2::RIGHT_CENTER, line, mono(10.5), t.engine_ink);
+                if !removing {
+                    let r = ui.interact(button, ui.scope_id().with(("cancel-row", app.id)), Sense::click());
+                    let color = if r.hovered() { t.ink_strong } else { t.muted };
+                    if r.hovered() {
+                        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                    }
+                    p.text(button.center(), Align2::CENTER_CENTER, tr("hub.cancel"), FontId::proportional(12.5), color);
+                    if r.clicked() {
+                        self.cancel_app(i);
+                    }
                 }
                 handled = true;
             } else if ready {
-                let over = ui.rect_contains_pointer(button);
-                p.rect_filled(button, CornerRadius::ZERO, if over { t.invert_bg.lerp_to_gamma(accent, 0.35) } else { t.invert_bg });
-                p.text(button.center(), Align2::CENTER_CENTER, tr("hub.open"), mono(11.0), t.invert_fg);
+                let row_over = ui.rect_contains_pointer(rect);
+                let r = pill(ui, &p, t, button, ui.scope_id().with(("row-open", app.id)), &tr("hub.open"), row_over, t.ink_strong, true);
+                if r.clicked() {
+                    self.launch(i);
+                    handled = true;
+                }
                 if links {
                     let fix = self.fix_label(i);
                     let mut x = button.left() - 14.0;
@@ -1241,7 +1772,7 @@ impl Hub {
                         if resp.hovered() {
                             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                         }
-                        p.text(r.center(), Align2::CENTER_CENTER, label, mono(11.0), c);
+                        p.text(r.center(), Align2::CENTER_CENTER, label, FontId::proportional(12.5), c);
                         resp.clicked()
                     };
                     if self.confirm_remove == Some(i) {
@@ -1270,18 +1801,13 @@ impl Hub {
                 }
                 .unwrap_or_else(|| tr("hub.install"));
                 let wide = Rect::from_min_max(pos2(rect.right() - PAD - 160.0, button.top()), pos2(rect.right() - PAD, button.bottom()));
-                let r = ui.interact(wide, ui.scope_id().with(("install-row", app.id)), if busy_elsewhere { Sense::hover() } else { Sense::click() });
-                let fill = if busy_elsewhere { t.sunken } else if r.hovered() { t.invert_bg.lerp_to_gamma(accent, 0.35) } else { t.invert_bg };
-                p.rect_filled(wide, CornerRadius::ZERO, fill);
-                p.text(wide.center(), Align2::CENTER_CENTER, label, mono(11.0), if busy_elsewhere { t.faint } else { t.invert_fg });
-                if r.hovered() && !busy_elsewhere {
-                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-                }
-                act_install = !busy_elsewhere && r.clicked();
+                let r = ui.interact(wide, ui.scope_id().with(("install-row", app.id)), Sense::click());
+                let _ = r;
+                let r = pill(ui, &p, t, wide, ui.scope_id().with(("install-pill", app.id)), &label, true, t.invert_fg, true);
+                act_install = r.clicked();
                 handled = true;
             } else {
-                p.rect(button, CornerRadius::ZERO, Color32::TRANSPARENT, egui::Stroke::new(1.0, t.line), StrokeKind::Inside);
-                p.text(button.center(), Align2::CENTER_CENTER, tr("hub.soon"), mono(11.0), t.faint);
+                pill(ui, &p, t, button, ui.scope_id().with(("row-soon", app.id)), &tr("hub.soon"), false, t.faint, false);
             }
             if act_remove {
                 self.confirm_remove = None;
@@ -1297,8 +1823,35 @@ impl Hub {
 
 /// Reads a release's pack list (checked against its checksums) and what each pack would do on this PC.
 /// Starts the hub at `exe` (the new one, same path as this one) and ends this process.
+/// Moves the programs beside the hub into `bin\` and points Windows at their new place: the right-click menu's
+/// drag-and-drop DLL, and a drop bar that is running (the start-with-Windows entry is rewritten right after).
+fn tidy_folder() {
+    let Ok(exe) = std::env::current_exe() else { return };
+    let moved = vf_core::layout::tidy(&exe);
+    if moved.contains(&vf_core::update::DRAG_DLL) && vf_core::menu::points_here(&exe) {
+        menu::refresh(&vf_core::recipe::load().unwrap_or_default());
+    }
+    if moved.contains(&vf_core::tray::EXE_NAME)
+        && vf_core::tray::running()
+        && let Some(tray) = vf_core::tray::exe_beside(&exe)
+    {
+        std::thread::spawn(move || {
+            vf_core::tray::stop();
+            for _ in 0..50 {
+                if !vf_core::tray::running() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            let _ = vf_core::tray::start(&tray);
+        });
+    }
+}
+
 fn restart_into(exe: &std::path::Path) {
     let mut cmd = Command::new(exe);
+    // this hub is still listening for later starts until it exits: the new one must not hand itself over to it
+    cmd.env("VOIDFLARE_MULTI", "1");
     if let Some(dir) = exe.parent() {
         cmd.current_dir(dir);
     }
@@ -1319,9 +1872,28 @@ fn load_packs(release: &update::Release) -> Result<Box<Loaded>, String> {
     Ok(Box::new(Loaded { release: release.clone(), sums, manifest, plans, system }))
 }
 
+/// How many of the `waiting` apps may start now, with `running` already going and a limit of `at_once` (0: none).
+fn free_places(running: usize, at_once: u8, waiting: usize) -> usize {
+    if at_once == 0 { waiting } else { waiting.min(usize::from(at_once).saturating_sub(running)) }
+}
+
 /// "50 MB" for a download, in the card's small print.
 fn mb(bytes: u64) -> String {
     format!("{} MB", (bytes as f64 / 1_048_576.0).round().max(1.0) as u64)
+}
+
+/// `text` cut with an ellipsis so it fits in `width` on one line.
+fn fit(ui: &egui::Ui, text: &str, font: FontId, width: f32) -> String {
+    let w = |s: &str| ui.painter().layout_no_wrap(s.to_owned(), font.clone(), Color32::WHITE).size().x;
+    if w(text) <= width {
+        return text.to_owned();
+    }
+    let chars: Vec<char> = text.chars().collect();
+    let mut n = chars.len();
+    while n > 1 && w(&format!("{}…", chars[..n].iter().collect::<String>())) > width {
+        n -= 1;
+    }
+    format!("{}…", chars[..n].iter().collect::<String>().trim_end())
 }
 
 /// Text wrapped to `width` and cut with an ellipsis after `rows` lines.
@@ -1331,16 +1903,171 @@ fn clipped(text: &str, font: FontId, color: Color32, width: f32, rows: usize) ->
     job
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// While the window is minimized eframe calls only `App::logic`: a finished job must be taken in there, or
+    /// UPDATE ALL stops until the window comes back.
+    #[test]
+    fn a_finished_job_is_taken_in_while_the_window_is_hidden() {
+        let ctx = egui::Context::default();
+        let mut hub = Hub::fresh(&ctx, std::env::temp_dir().join("swapcraft-hidden-test"));
+        let (tx, rx) = mpsc::channel();
+        hub.jobs.push(Job { app: 0, removing: true, update: false, rx, cancel: Arc::new(AtomicBool::new(false)), stage: "remove".into(), done: 0, total: 0 });
+        tx.send(JobMsg::Removed(Ok(()))).unwrap();
+
+        eframe::App::logic(&mut hub, &ctx, &mut eframe::Frame::_new_kittest());
+
+        assert!(hub.jobs.is_empty(), "the job is still waiting for the window to be shown");
+    }
+
+    #[test]
+    fn the_limit_says_how_many_start() {
+        assert_eq!(free_places(0, 1, 5), 1);
+        assert_eq!(free_places(1, 1, 5), 0);
+        assert_eq!(free_places(1, 3, 5), 2);
+        assert_eq!(free_places(3, 2, 5), 0, "lowering the limit leaves the running ones alone");
+        assert_eq!(free_places(0, 4, 2), 2);
+        assert_eq!(free_places(7, 0, 5), 5, "no limit");
+    }
+
+    /// A job that has not finished, its sender kept so the test can end it.
+    fn running(app: usize) -> (Job, mpsc::Sender<JobMsg>) {
+        let (tx, rx) = mpsc::channel();
+        (Job { app, removing: false, update: false, rx, cancel: Arc::new(AtomicBool::new(false)), stage: "app".into(), done: 0, total: 0 }, tx)
+    }
+
+    #[test]
+    fn a_failure_stops_only_its_own_app() {
+        let ctx = egui::Context::default();
+        let mut hub = Hub::fresh(&ctx, std::env::temp_dir().join("swapcraft-failure-test"));
+        let (first, tx_first) = running(0);
+        let (second, tx_second) = running(1);
+        hub.jobs = vec![first, second];
+        hub.queue = vec![2, 3];
+        tx_first.send(JobMsg::Installed(Err("disk full".into()))).unwrap();
+        hub.poll_job(&ctx);
+        assert_eq!(hub.jobs.iter().map(|j| j.app).collect::<Vec<_>>(), [1]);
+        assert_eq!(hub.queue, [2, 3], "the line goes on");
+        tx_second.send(JobMsg::Installed(Err("no network".into()))).unwrap();
+        hub.poll_job(&ctx);
+        assert_eq!(hub.failed, [format!("{}: disk full", APPS[0].name), format!("{}: no network", APPS[1].name)]);
+    }
+
+    #[test]
+    fn cancel_one_or_all() {
+        let ctx = egui::Context::default();
+        let mut hub = Hub::fresh(&ctx, std::env::temp_dir().join("swapcraft-cancel-test"));
+        let (first, _tx_first) = running(0);
+        let (second, _tx_second) = running(1);
+        let flags = [first.cancel.clone(), second.cancel.clone()];
+        hub.jobs = vec![first, second];
+        hub.queue = vec![2, 3];
+        assert_eq!(hub.pending_downloads(), 4);
+
+        hub.cancel_app(2);
+        assert_eq!(hub.queue, [3], "a waiting app just leaves the line");
+        hub.cancel_app(1);
+        assert!(flags[1].load(Ordering::Relaxed) && !flags[0].load(Ordering::Relaxed));
+
+        hub.cancel_all();
+        assert!(hub.queue.is_empty() && flags[0].load(Ordering::Relaxed));
+    }
+
+    #[test]
+    fn an_app_is_never_in_line_twice() {
+        let ctx = egui::Context::default();
+        let mut hub = Hub::fresh(&ctx, std::env::temp_dir().join("swapcraft-twice-test"));
+        // the list is still being read: everything waits
+        hub.packs = Packs::Loading;
+        let (job, _tx) = running(0);
+        hub.jobs = vec![job];
+        hub.enqueue(&ctx, &[0, 1, 1, 2]);
+        hub.enqueue(&ctx, &[2]);
+        assert_eq!(hub.queue, [1, 2]);
+    }
+
+    #[test]
+    fn install_all_takes_only_what_is_offered_and_not_there() {
+        let mut found: Vec<Option<PathBuf>> = vec![None; APPS.len()];
+        found[0] = Some(PathBuf::from("already-here"));
+        let got = missing_apps(&found, |id| id != APPS[1].id);
+        assert!(!got.contains(&0), "an app on the PC is left alone");
+        assert!(!got.contains(&1), "an app the release does not carry cannot be installed");
+        assert_eq!(got.len(), APPS.iter().filter(|a| a.pack).count() - 2);
+    }
+
+    /// One notification for each app installed or updated, or that failed to; none for a cancel or a removal.
+    #[test]
+    fn each_install_and_update_leaves_a_notification() {
+        let ctx = egui::Context::default();
+        let mut hub = Hub::fresh(&ctx, std::env::temp_dir().join("swapcraft-note-test"));
+        let done = || Ok(packs::Installed { id: APPS[0].id.into(), version: "1".into(), app_sha256: String::new(), engine: None });
+        let mut run = |update: bool, result: Result<packs::Installed, String>| {
+            let (tx, rx) = mpsc::channel();
+            hub.jobs.push(Job { app: 0, removing: false, update, rx, cancel: Arc::new(AtomicBool::new(false)), stage: "app".into(), done: 0, total: 0 });
+            tx.send(JobMsg::Installed(result)).unwrap();
+            hub.poll_job(&ctx);
+            std::mem::take(&mut hub.notes)
+        };
+        let name = [("app", APPS[0].name)];
+        assert_eq!(run(true, done()), [(trf("hub.note_updated", &name), false)]);
+        assert_eq!(run(true, Err("disk full".into())), [(trf("hub.note_update_failed", &name), true)]);
+        assert_eq!(run(true, Err("cancelled".into())), []);
+        assert_eq!(run(false, done()), [(trf("hub.note_installed", &name), false)]);
+        assert_eq!(run(false, Err("disk full".into())), [(trf("hub.note_install_failed", &name), true)]);
+        assert_eq!(run(false, Err("cancelled".into())), []);
+        let (tx, rx) = mpsc::channel();
+        hub.jobs.push(Job { app: 0, removing: true, update: false, rx, cancel: Arc::new(AtomicBool::new(false)), stage: "remove".into(), done: 0, total: 0 });
+        tx.send(JobMsg::Removed(Ok(()))).unwrap();
+        hub.poll_job(&ctx);
+        assert_eq!(hub.notes, [], "a removal says nothing");
+    }
+}
+
 fn main() -> eframe::Result {
     // The notes the DWG conversion reports come from its own app catalog.
     i18n::init(&[SHELL_CATALOG, include_str!("../../crates/app-dwg-to-pdf/assets/strings.tsv"), HUB_CATALOG]);
+    // 0.5: a hub that starts as voidflare.exe renames itself SwapCraft.exe (and the command line next to it),
+    // starts again under the new name and ends; the new process rewires the shortcut and the menus. Not when the
+    // right-click menu started it: Explorer starts one process per file, and they would race for the rename.
+    if !std::env::args().any(|a| a == "--run")
+        && let Ok(exe) = std::env::current_exe()
+        && let Ok(Some(new)) = update::rename_legacy(&exe)
+    {
+        if let Some(dir) = settings::data_dir() {
+            let _ = std::fs::create_dir_all(&dir);
+            let _ = std::fs::write(dir.join(RENAMED_MARK), "voidflare.exe -> SwapCraft.exe\n");
+        }
+        let mut cmd = Command::new(&new);
+        cmd.args(std::env::args_os().skip(1));
+        if let Some(dir) = new.parent() {
+            cmd.current_dir(dir);
+        }
+        if cmd.spawn().is_ok() {
+            return Ok(());
+        }
+    }
+    // Started by the right-click menu: a small progress window instead of the hub.
+    if let Some(result) = menu::run_from_args() {
+        return result;
+    }
+    // Files dragged onto the program, or sent to it with "Open with".
+    let args: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).filter(|p| p.exists()).collect();
+    // A hub is already open: it takes the files and comes to the front, and this start ends here.
+    if std::env::var_os("VOIDFLARE_MULTI").is_none() && single::hand_over(&args) {
+        return Ok(());
+    }
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1040.0, 820.0])
             .with_min_inner_size([640.0, 560.0])
-            .with_title("voidflare")
+            .with_title("SwapCraft")
             .with_drag_and_drop(true)
-            .with_icon(egui::IconData { rgba: include_bytes!("../assets/app_icon.rgba").to_vec(), width: 256, height: 256 }),
+            .with_icon(vf_ui::shell::window_icon(include_bytes!("../assets/app_icon.rgba"))),
+        wgpu_options: vf_ui::shell::wgpu_config(),
+        centered: true,
         ..Default::default()
     };
     eframe::run_native(
@@ -1349,8 +2076,13 @@ fn main() -> eframe::Result {
         Box::new(|cc| {
             theme::install(&cc.egui_ctx);
             let mut hub = Hub::new(&cc.egui_ctx);
+            let ctx = cc.egui_ctx.clone();
+            hub.later_starts = single::listen(move || {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+                ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+                ctx.request_repaint();
+            });
             // Files dragged onto the exe, or sent to it, wait in the drop panel.
-            let args: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).filter(|p| p.exists()).collect();
             if !args.is_empty() {
                 hub.set_files(&args);
             }

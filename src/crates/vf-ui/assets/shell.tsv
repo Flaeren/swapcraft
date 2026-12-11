@@ -4,6 +4,7 @@ ui.files_title	Files	File	Archivos	Fichiers	Dateien
 ui.options	Options	Opzioni	Opciones	Options	Optionen
 ui.convert_to	Convert to	Converti in	Convertir a	Convertir en	Umwandeln in
 ui.quality	Quality (JPG and WebP)	Qualità (JPG e WebP)	Calidad (JPG y WebP)	Qualité (JPG et WebP)	Qualität (JPG und WebP)
+ui.max_side	Longest side at most (px)	Lato lungo al massimo (px)	Lado mayor como máximo (px)	Grand côté au maximum (px)	Längste Seite höchstens (px)
 ui.opt_recursive	Also search subfolders when I add a folder	Cerca anche nelle sottocartelle quando aggiungo una cartella	Buscar también en las subcarpetas al añadir una carpeta	Chercher aussi dans les sous-dossiers quand j'ajoute un dossier	Beim Hinzufügen eines Ordners auch Unterordner durchsuchen
 ui.remove	Remove selected	Rimuovi selezionati	Quitar seleccionados	Retirer la sélection	Auswahl entfernen
 ui.add_files	Add files…	Aggiungi file…	Añadir archivos…	Ajouter des fichiers…	Dateien hinzufügen…
@@ -12,7 +13,7 @@ ui.clear	Clear	Svuota	Vaciar	Vider	Leeren
 ui.count_one	{n} file	{n} file	{n} archivo	{n} fichier	{n} Datei
 ui.count_many	{n} files	{n} file	{n} archivos	{n} fichiers	{n} Dateien
 ui.save_where	Where to save	Dove salvare	Dónde guardar	Où enregistrer	Speicherort
-ui.save_beside	Next to each document	Accanto a ogni documento	Junto a cada documento	À côté de chaque document	Neben jedem Dokument
+ui.save_beside	Next to each file	Accanto a ogni file	Junto a cada archivo	À côté de chaque fichier	Neben jeder Datei
 ui.save_in	In this folder:	In questa cartella:	En esta carpeta:	Dans ce dossier :	In diesem Ordner:
 ui.browse	Browse…	Sfoglia…	Examinar…	Parcourir…	Durchsuchen…
 ui.cancel	Cancel	Annulla	Cancelar	Annuler	Abbrechen
@@ -28,9 +29,48 @@ ui.finished	Done: {ok} converted, {bad} with errors.	Finito: {ok} convertiti, {b
 ui.engine_missing_title	Engine missing	Motore mancante	Falta el motor	Moteur introuvable	Engine fehlt
 job.timeout	timeout after {m} minutes	timeout oltre {m} minuti	tiempo agotado tras {m} minutos	délai dépassé après {m} minutes	Zeitüberschreitung nach {m} Minuten
 film.no_sound	This video has no sound to take.	Questo video non ha audio da estrarre.	Este vídeo no tiene sonido que extraer.	Cette vidéo n'a pas de son à extraire.	Dieses Video hat keinen Ton zum Extrahieren.
+film.unreadable	FilmCraft cannot read this video: its codec ({codec}) is not supported, so the result would only be a "Media unreadable" picture. Nothing was converted.	FilmCraft non riesce a leggere questo video: il suo codec ({codec}) non è supportato, quindi il risultato sarebbe solo la scheda «Media unreadable». Non è stato convertito nulla.	FilmCraft no puede leer este vídeo: su códec ({codec}) no es compatible, así que el resultado sería solo una imagen «Media unreadable». No se ha convertido nada.	FilmCraft ne peut pas lire cette vidéo : son codec ({codec}) n'est pas pris en charge, le résultat ne serait qu'une image « Media unreadable ». Rien n'a été converti.	FilmCraft kann dieses Video nicht lesen: Sein Codec ({codec}) wird nicht unterstützt, das Ergebnis wäre nur ein Bild „Media unreadable“. Es wurde nichts umgewandelt.
 job.password_hint	 (protected document: enter the password in the password field)	 (documento protetto: inserisci la password nel campo apposito)	 (documento protegido: introduce la contraseña en el campo correspondiente)	 (document protégé : saisissez le mot de passe dans le champ prévu)	 (geschütztes Dokument: Kennwort im entsprechenden Feld eingeben)
 ui.engine_missing	{cli} not found.\nInstall {engine}, or put its folder next to this program.	{cli} non trovato.\nInstalla {engine}, oppure metti la sua cartella accanto a questo programma.	No se encuentra {cli}.\nInstala {engine} o pon su carpeta junto a este programa.	{cli} est introuvable.\nInstallez {engine} ou placez son dossier à côté de ce programme.	{cli} wurde nicht gefunden.\nInstalliere {engine} oder lege den Ordner daneben.
 ui.line_note	    Note: {msg}	    Nota: {msg}	    Nota: {msg}	    Remarque : {msg}	    Hinweis: {msg}
 ui.drop_here	Drop the files here to add them	Rilascia qui i file per aggiungerli	Suelta aquí los archivos para añadirlos	Déposez les fichiers ici pour les ajouter	Dateien hier ablegen, um sie hinzuzufügen
 ui.drop_none_title	Nothing added	Niente di nuovo	Nada nuevo	Rien d'ajouté	Nichts hinzugefügt
-ui.drop_none_text	None of the dropped files can be added here: they are not a supported type, or they are already in the list.	Nessuno dei file trascinati può essere aggiunto qui: il tipo non è supportato, oppure sono già nell'elenco.	Ninguno de los archivos soltados se puede añadir aquí: su tipo no es compatible o ya están en la lista.	Aucun des fichiers déposés ne peut être ajouté ici : le type n'est pas pris en charge, ou ils sont déjà dans la liste.	Keine der abgelegten Dateien kann hier hinzugefügt werden: Der Typ wird nicht unterstützt oder sie stehen schon in der Liste.
+ui.drop_none_text	None of these files can be added here: they are not a supported type, or they are already in the list.	Nessuno di questi file può essere aggiunto qui: non sono di un tipo supportato, oppure sono già nell'elenco.	Ninguno de estos archivos se puede añadir aquí: no son de un tipo compatible o ya están en la lista.	Aucun de ces fichiers ne peut être ajouté ici : ils ne sont pas d'un type pris en charge, ou ils sont déjà dans la liste.	Keine dieser Dateien kann hier hinzugefügt werden: Ihr Typ wird nicht unterstützt oder sie stehen schon in der Liste.
+recipe.convert	convert to {to}	converti in {to}	convertir a {to}	convertir en {to}	umwandeln in {to}
+recipe.merge	merge into one PDF	unisci in un solo PDF	unir en un solo PDF	fusionner en un seul PDF	zu einem PDF zusammenfügen
+recipe.shrink	shrink ({level})	comprimi ({level})	reducir ({level})	compresser ({level})	verkleinern ({level})
+recipe.ocr	OCR (English)	OCR (inglese)	OCR (inglés)	OCR (anglais)	OCR (Englisch)
+recipe.split	split every {n} page(s)	dividi ogni {n} pagine	dividir cada {n} página(s)	diviser toutes les {n} pages	alle {n} Seiten teilen
+recipe.extract	extract pages {pages}	estrai le pagine {pages}	extraer las páginas {pages}	extraire les pages {pages}	Seiten {pages} extrahieren
+recipe.merged	{n} files merged into one PDF	{n} file uniti in un solo PDF	{n} archivos unidos en un solo PDF	{n} fichiers fusionnés en un seul PDF	{n} Dateien zu einem PDF zusammengefügt
+ui.password_title	Password	Password	Contraseña	Mot de passe	Kennwort
+ui.password_go	Convert	Converti	Convertir	Convertir	Konvertieren
+ui.password_skip	Skip	Salta	Omitir	Ignorer	Überspringen
+ui.password_text	A password is needed to open {files}.	Serve una password per aprire {files}.	Se necesita una contraseña para abrir {files}.	Un mot de passe est nécessaire pour ouvrir {files}.	Zum Öffnen von {files} wird ein Kennwort benötigt.
+ui.password_wrong	That password does not open {files}. Try again.	Questa password non apre {files}. Riprova.	Esa contraseña no abre {files}. Inténtalo de nuevo.	Ce mot de passe n'ouvre pas {files}. Réessayez.	Dieses Kennwort öffnet {files} nicht. Bitte erneut versuchen.
+sheet.went_to	sheet {sheet} → {file}	foglio {sheet} → {file}	hoja {sheet} → {file}	feuille {sheet} → {file}	Blatt {sheet} → {file}
+route.mp4_h_264_good_quality	MP4 · H.264 · good quality	MP4 · H.264 · buona qualità	MP4 · H.264 · buena calidad	MP4 · H.264 · bonne qualité	MP4 · H.264 · gute Qualität
+route.mp4_h_264_small_file	MP4 · H.264 · small file	MP4 · H.264 · file piccolo	MP4 · H.264 · archivo pequeño	MP4 · H.264 · petit fichier	MP4 · H.264 · kleine Datei
+route.mov_prores_422_hq_for_editing	MOV · ProRes 422 HQ (for editing)	MOV · ProRes 422 HQ (per il montaggio)	MOV · ProRes 422 HQ (para montaje)	MOV · ProRes 422 HQ (pour le montage)	MOV · ProRes 422 HQ (für den Schnitt)
+route.gif_animated_no_sound_long_side_640_px	GIF · animated, no sound (long side 640 px)	GIF · animata, senza audio (lato lungo 640 px)	GIF · animado, sin sonido (lado largo 640 px)	GIF · animé, sans son (grand côté 640 px)	GIF · animiert, ohne Ton (lange Seite 640 px)
+route.sound_only_wav	Sound only · WAV	Solo audio · WAV	Solo audio · WAV	Audio seul · WAV	Nur Ton · WAV
+route.sound_only_mp3	Sound only · MP3	Solo audio · MP3	Solo audio · MP3	Audio seul · MP3	Nur Ton · MP3
+route.sound_only_aac_m4a	Sound only · AAC (M4A)	Solo audio · AAC (M4A)	Solo audio · AAC (M4A)	Audio seul · AAC (M4A)	Nur Ton · AAC (M4A)
+route.sound_only_flac	Sound only · FLAC	Solo audio · FLAC	Solo audio · FLAC	Audio seul · FLAC	Nur Ton · FLAC
+route.wav_16_bit_44_1_khz_cd	WAV · 16-bit · 44.1 kHz (CD)	WAV · 16 bit · 44,1 kHz (CD)	WAV · 16 bits · 44,1 kHz (CD)	WAV · 16 bits · 44,1 kHz (CD)	WAV · 16 Bit · 44,1 kHz (CD)
+route.wav_24_bit_keep_the_sample_rate	WAV · 24-bit (keep the sample rate)	WAV · 24 bit (stessa frequenza)	WAV · 24 bits (misma frecuencia)	WAV · 24 bits (même fréquence)	WAV · 24 Bit (gleiche Abtastrate)
+route.wav_32_bit_float	WAV · 32-bit float	WAV · 32 bit in virgola mobile	WAV · 32 bits en coma flotante	WAV · 32 bits en virgule flottante	WAV · 32 Bit Gleitkomma
+route.text_txt	Text (TXT)	Testo (TXT)	Texto (TXT)	Texte (TXT)	Text (TXT)
+route.html_one_page_pictures_inside	HTML (one page, pictures inside)	HTML (una pagina, immagini incluse)	HTML (una página, imágenes incluidas)	HTML (une page, images incluses)	HTML (eine Seite, Bilder enthalten)
+route.eml_messages	EML messages	Messaggi EML	Mensajes EML	Messages EML	EML-Nachrichten
+route.calendar_ics_from_pst	Calendar (ICS), from PST	Calendario (ICS), da PST	Calendario (ICS), de PST	Calendrier (ICS), depuis PST	Kalender (ICS), aus PST
+route.contacts_vcf_from_pst	Contacts (VCF), from PST	Contatti (VCF), da PST	Contactos (VCF), de PST	Contacts (VCF), depuis PST	Kontakte (VCF), aus PST
+route.csv_one_file_per_sheet	CSV · one file per sheet	CSV · un file per foglio	CSV · un archivo por hoja	CSV · un fichier par feuille	CSV · eine Datei pro Blatt
+err.empty	The file is empty.	Il file è vuoto.	El archivo está vacío.	Le fichier est vide.	Die Datei ist leer.
+err.password	The file is protected by a password.	Il file è protetto da password.	El archivo está protegido con contraseña.	Le fichier est protégé par un mot de passe.	Die Datei ist mit einem Passwort geschützt.
+err.damaged	The file is damaged, or it is not really a {type} file.	Il file è danneggiato, oppure non è davvero un file {type}.	El archivo está dañado, o no es realmente un archivo {type}.	Le fichier est endommagé, ou ce n'est pas vraiment un fichier {type}.	Die Datei ist beschädigt oder nicht wirklich eine {type}-Datei.
+err.engine	Conversion failed. The engine says: {msg}	Conversione non riuscita. Il motore dice: {msg}	La conversión ha fallado. El motor dice: {msg}	La conversion a échoué. Le moteur dit : {msg}	Umwandlung fehlgeschlagen. Der Motor meldet: {msg}
+route.sound_only_ogg	Sound only · OGG	Solo audio · OGG	Solo audio · OGG	Audio seul · OGG	Nur Ton · OGG
+ui.format_selected_one	The selected file:	Il file selezionato:			
+ui.format_selected_many	The {n} selected files:	I {n} file selezionati:			
+ui.format_same	Same as the others	Come gli altri			

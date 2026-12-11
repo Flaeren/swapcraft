@@ -20,7 +20,8 @@ Every conversion is done by a command-line engine from the [ArtCraft](https://ge
 | Image Converter | PhotoCraft |
 | Audio Converter | SoundCraft |
 | Video Converter | FilmCraft |
-| E-book Converter | WordCraft (PDF and Word); reading EPUB and Kindle books and writing EPUB is voidflare's own Rust code |
+| E-book Converter | WordCraft (PDF and Word) and VectorCraft (EPUB pages that are SVG drawings); reading EPUB and Kindle books and writing EPUB is voidflare's own Rust code |
+| Mail Converter | WordCraft (PDF) and MailCraft (Outlook PST files); reading messages and mailboxes is voidflare's own Rust code |
 
 - Versions in voidflare 0.3.2: WordCraft 0.12.0, GridCraft 0.13.0, DeckCraft 0.12.0, PdfCraft 0.15.0, CADCraft 0.14.0, PhotoCraft 0.19.0, SoundCraft 0.16.0, FilmCraft 0.16.0. They are pinned, with their SHA-256, in [`src/engines.json`](src/engines.json).
 - The engines are distributed under the terms **MIT License or Apache License 2.0, at your option**, as stated in the `NOTICE` file shipped with each engine.
@@ -33,11 +34,17 @@ The DWG to PDF app uses a CADCraft build that contains a small fix for blocks in
 
 ## Libraries we build on
 
-voidflare is written in Rust. The interface uses [egui](https://github.com/emilk/egui) and `eframe` (MIT OR Apache-2.0), through the forks the ArtCraft launchers use, and the other crates listed in `src/Cargo.lock` under their own licences (MIT, Apache-2.0 or similar). PDF merging uses [lopdf](https://github.com/J-F-Liu/lopdf).
+voidflare is written in Rust. The interface uses [egui](https://github.com/emilk/egui) and `eframe` (MIT OR Apache-2.0), through the forks the ArtCraft launchers use, and the other crates listed in `src/Cargo.lock` under their own licences (MIT, Apache-2.0 or similar). PDF merging uses [lopdf](https://github.com/J-F-Liu/lopdf). E-mail messages and mailboxes are read with [mail-parser](https://github.com/stalwartlabs/mail-parser) (Apache-2.0 OR MIT).
+
+OGG files and the sound of WebM videos are encoded with **libvorbis** and the **aoTuV** tuning (Xiph.org Foundation and Aoyumi, BSD-3-Clause), compiled in through [vorbis_rs](https://github.com/ComunidadAylas/vorbis-rs) by Alejandro González (BSD-3-Clause); the picture of WebM videos with [rav1e](https://github.com/xiph/rav1e) (BSD-2-Clause, with the AOMedia patent licence in its `PATENTS` file). WAV files are read with [hound](https://github.com/ruuda/hound) (Apache-2.0). JSON, YAML, TOML and CSV data are read and written with [serde_json](https://github.com/serde-rs/json), [serde-saphyr](https://github.com/bourumir-wyngs/serde-saphyr), [toml](https://github.com/toml-rs/toml) (MIT OR Apache-2.0) and [csv](https://github.com/BurntSushi/rust-csv) (Unlicense OR MIT). The notices the BSD licences ask for travel with the programs in `THIRD-PARTY-NOTICES.txt` (source: `src/licenses/third-party/`).
+
+## Apple iWork files
+
+Reading Apple Numbers files is SwapCraft's own Rust code (`src/crates/vf-core/src/iwork.rs`), written from the open reverse-engineering work of others, all under the MIT licence: [numbers-parser](https://github.com/masaccio/numbers-parser) by Jon Connell (the cell storage format and the message layout), [iWorkFileFormat](https://github.com/obriensp/iWorkFileFormat) by Peter O'Brien (the IWA container and the first description of the format) and [keynote-parser](https://github.com/psobot/keynote-parser) by Peter Sobot (the IWA codec). No code of theirs is copied; the format knowledge is. Apple, Numbers, Pages and Keynote are trademarks of Apple Inc.; SwapCraft is not affiliated with Apple.
 
 ## Fonts and artwork
 
-Fonts are credited in each engine's `ATTRIBUTION.md` and in the licences of the Rust crates that carry them. The wordmark "voidflare" in the logo and on the website is set in **Michroma**, copyright 2011 The Michroma Project Authors ([source](https://github.com/googlefonts/Michroma-font)), under the [SIL Open Font License 1.1](https://scripts.sil.org/OFL); the logo uses it as outlines (`src/tools/make_logo.py`). The text of the website is set in **Instrument Sans** (copyright 2022 The Instrument Sans Project Authors, [source](https://github.com/Instrument/instrument-sans)) and **JetBrains Mono** (copyright 2020 The JetBrains Mono Project Authors, [source](https://github.com/JetBrains/JetBrainsMono)), both under the SIL Open Font License 1.1. The website serves its own copy of the three fonts (latin subset, `site/public/fonts/`, with their OFL texts) and requests nothing from Google. The flame mark and the app icons were made for this project.
+Fonts are credited in each engine's `ATTRIBUTION.md` and in the licences of the Rust crates that carry them. The wordmark "voidflare" in the logo and on the website is set in **Michroma**, copyright 2011 The Michroma Project Authors ([source](https://github.com/googlefonts/Michroma-font)), under the [SIL Open Font License 1.1](https://scripts.sil.org/OFL); the logo uses it as outlines (`src/tools/make_logo.py`). The text of the website is set in **Instrument Sans** (copyright 2022 The Instrument Sans Project Authors, [source](https://github.com/Instrument/instrument-sans)) and **JetBrains Mono** (copyright 2020 The JetBrains Mono Project Authors, [source](https://github.com/JetBrains/JetBrainsMono)), both under the SIL Open Font License 1.1. The website serves its own copy of the three fonts (latin subset, with their OFL texts) and requests nothing from Google. The SwapCraft programs carry their own copy of **Inter** (copyright 2016 The Inter Project Authors, [source](https://github.com/rsms/inter)) and **IBM Plex Mono** (copyright 2017 IBM Corp., Reserved Font Name "Plex", [source](https://github.com/IBM/plex)), both under the SIL Open Font License 1.1, taken from their authors' official releases; the licence texts are next to the fonts in `src/crates/vf-ui/assets/fonts`. The flame mark, the SwapCraft butterfly icon and the app icons were made for this project.
 
 ## Translations
 
@@ -45,4 +52,4 @@ English is the source language. The Italian, Spanish, French and German texts we
 
 ## Licence of voidflare itself
 
-voidflare's own code is dual-licensed under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your option.
+voidflare's own code is licensed under the [GNU GPL 3.0 or later](LICENSE). Versions published before this change remain available under MIT or Apache-2.0.

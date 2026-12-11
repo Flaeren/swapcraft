@@ -1,10 +1,12 @@
 # Packs ..\portable into the files a GitHub release carries, in ..\release\ :
-#   voidflare-<ver>-windows.zip              the FULL bundle (hub + every app + its engine). Keeps the name 0.1.0 hubs look
-#                                            for, and is the download for a PC without a network
-#   voidflare-hub-<ver>-windows.zip          the hub alone: pick what you need from its cards
+#   swapcraft-<ver>-windows.zip              the FULL bundle (hub + every app + its engine), the download for a PC
+#                                            without a network
+#   swapcraft-hub-<ver>-windows.zip          the hub alone (SwapCraft.exe): pick what you need from its cards
+#   voidflare-hub-<ver>-windows.zip          the same hub as voidflare.exe and voidflare-cli.exe, for hubs up to 0.4: they
+#                                            update from this name and take voidflare.exe out of it; the new hub then
+#                                            renames itself SwapCraft.exe at its first start
 #   voidflare-app-<id>-<ver>-windows-x64.zip     one app (its exe), no engine
 #   voidflare-engine-<name>-<engine ver>-windows-x64.zip   one trimmed engine (cli, models, notices, licences)
-#   (every name starts with "voidflare-" and the full bundle sorts first: a 0.1.0 hub takes the first ZIP of a release)
 #   manifest.json                            what the hub reads: packs, their assets, which PC engines are tested-compatible
 #   SHA256SUMS.txt                           "<hash>  <file name>" for every file above, the format the hub checks against
 # It does NOT publish anything. To publish (after trying it): see the "Release" part of CLAUDE.md.
@@ -16,13 +18,13 @@ $src = Split-Path -Parent $MyInvocation.MyCommand.Path
 $root = Split-Path -Parent $src
 $portable = Join-Path $root "portable"
 $out = Join-Path $root "release"
-if (-not (Test-Path (Join-Path $portable "voidflare.exe"))) { throw "portable\voidflare.exe is missing: run build-apps.ps1 first" }
+if (-not (Test-Path (Join-Path $portable "SwapCraft.exe"))) { throw "portable\SwapCraft.exe is missing: run build-apps.ps1 first" }
 $version = (Select-String -Path (Join-Path $src "Cargo.toml") -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
 # Version guard: the hub and every app must carry the release version in their own file properties, and the
 # CHANGELOG must have a section for it. (In 0.2.0 the hub's Cargo.toml was left at 0.1.0: it shipped saying "v0.1.0" and
 # would have offered its own version as an update forever.) A release is refused when any of them disagrees.
 $mismatch = @()
-Get-ChildItem $portable -Recurse -Filter *.exe | Where-Object { $_.Name -notlike "*.old.exe" -and $_.DirectoryName -notmatch '\\(wordcraft|gridcraft|deckcraft|pdfcraft|cadcraft|photocraft|soundcraft|filmcraft)(\\|$)' } | ForEach-Object {
+Get-ChildItem $portable -Recurse -Filter *.exe | Where-Object { $_.Name -notlike "*.old.exe" -and $_.DirectoryName -notmatch '\\(wordcraft|gridcraft|deckcraft|pdfcraft|cadcraft|photocraft|soundcraft|filmcraft|mailcraft|vectorcraft)(\\|$)' } | ForEach-Object {
     if ($_.VersionInfo.ProductVersion -ne $version) { $mismatch += "$($_.FullName.Substring($portable.Length + 1)) says '$($_.VersionInfo.ProductVersion)'" }
 }
 if ($mismatch) { throw "Version $version (src\Cargo.toml) but: " + ($mismatch -join "; ") + ". Run build-apps.ps1 again; if it persists a Cargo.toml has its own version instead of version.workspace = true." }
@@ -31,7 +33,7 @@ Write-Host "Version ${version}: hub and apps agree, CHANGELOG has its section."
 $engines = Get-Content -Raw (Join-Path $src "engines.json") | ConvertFrom-Json
 $compat = Get-Content -Raw (Join-Path $src "engine-compat.json") | ConvertFrom-Json
 # Display names live in hub\src\catalog.rs; keep these in step with it.
-$names = @{ "word-to-pdf" = "Word to PDF"; "excel-to-pdf" = "Excel to PDF"; "slides-to-pdf" = "Slides to PDF"; "pdf-tools" = "PDF Tools"; "dwg-to-pdf" = "DWG to PDF"; "image-converter" = "Image Converter"; "audio-converter" = "Audio Converter"; "video-converter" = "Video Converter"; "ebook-converter" = "E-book Converter" }
+$names = @{ "word-to-pdf" = "Word to PDF"; "excel-to-pdf" = "Excel to PDF"; "slides-to-pdf" = "Slides to PDF"; "pdf-tools" = "PDF Tools"; "dwg-to-pdf" = "DWG to PDF"; "image-converter" = "Image Converter"; "audio-converter" = "Audio Converter"; "video-converter" = "Video Converter"; "ebook-converter" = "E-book Converter"; "mail-converter" = "Mail Converter" }
 if (Test-Path $out) { Remove-Item -LiteralPath $out -Recurse -Force }
 New-Item -ItemType Directory -Force $out | Out-Null
 
@@ -51,22 +53,32 @@ function New-Zip([string]$Zip, [string]$Dir, [scriptblock]$Skip) {
 function Size-Mb([string]$p) { "{0:N1} MB" -f ((Get-Item $p).Length / 1MB) }
 
 # Leftovers of a hub replaced while it ran (*.old.exe) and the install record the hub writes into a pack it installed.
-$leftovers = { param($rel) $rel -like "*.old.exe" -or $rel -eq "pack.json" -or $rel -like "*/pack.json" }
+$leftovers = { param($rel) $rel -like "*.old.exe" -or $rel -like "*.old.dll" -or $rel -eq "pack.json" -or $rel -like "*/pack.json" -or $rel -in @("voidflare.exe", "voidflare-cli.exe") }
 
 # 1. full bundle, 2. hub alone
-$full = Join-Path $out "voidflare-$version-windows.zip"
+$full = Join-Path $out "swapcraft-$version-windows.zip"
 New-Zip $full $portable $leftovers
 Write-Host ("{0,-52} {1}" -f (Split-Path -Leaf $full), (Size-Mb $full))
-$hubOnly = Join-Path $out "voidflare-hub-$version-windows.zip"
-New-Zip $hubOnly $portable { param($rel) $rel -notin @("voidflare.exe", "voidflare-cli.exe") }
+$hubOnly = Join-Path $out "swapcraft-hub-$version-windows.zip"
+New-Zip $hubOnly $portable { param($rel) $rel -notin @("SwapCraft.exe", "swapcraft-cli.exe", "swapcraft-tray.exe", "voidflare_dragdrop.dll", "THIRD-PARTY-NOTICES.txt", "LICENSE") }
 Write-Host ("{0,-52} {1}" -f (Split-Path -Leaf $hubOnly), (Size-Mb $hubOnly))
+# the same three files under the 0.4 names, for the hubs that update from voidflare-hub-*
+$legacyHub = Join-Path $out "voidflare-hub-$version-windows.zip"
+$archive = [System.IO.Compression.ZipFile]::Open($legacyHub, [System.IO.Compression.ZipArchiveMode]::Create)
+try {
+    foreach ($pair in @(@("SwapCraft.exe", "voidflare.exe"), @("swapcraft-cli.exe", "voidflare-cli.exe"), @("swapcraft-tray.exe", "swapcraft-tray.exe"), @("voidflare_dragdrop.dll", "voidflare_dragdrop.dll"), @("THIRD-PARTY-NOTICES.txt", "THIRD-PARTY-NOTICES.txt"), @("LICENSE", "LICENSE"))) {
+        [void][System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive, (Join-Path $portable $pair[0]), $pair[1], [System.IO.Compression.CompressionLevel]::Optimal)
+    }
+} finally { $archive.Dispose() }
+Write-Host ("{0,-52} {1}" -f (Split-Path -Leaf $legacyHub), (Size-Mb $legacyHub))
 
 # 3. one app zip (+ 4. one engine zip) per app in portable\apps\
 $packs = @()
 foreach ($appDir in (Get-ChildItem (Join-Path $portable "apps") -Directory | Sort-Object Name)) {
     $id = $appDir.Name
     if (-not (Test-Path (Join-Path $appDir.FullName "$id.exe"))) { throw "apps\$id\$id.exe is missing" }
-    $def = $engines.engines | Where-Object { $_.app -eq $id -or $_.also -contains $id } | Select-Object -First 1
+    # the pack engine; an engine marked inside_app (MailCraft) stays in the app ZIP instead
+    $def = $engines.engines | Where-Object { -not $_.inside_app -and ($_.app -eq $id -or $_.also -contains $id) } | Select-Object -First 1
     if (-not $def -and $engines.cadcraft.app -eq $id) { $def = $engines.cadcraft }
     $engineName = if ($def) { $def.name } else { $null }
 

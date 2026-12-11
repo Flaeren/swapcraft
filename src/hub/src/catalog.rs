@@ -10,6 +10,8 @@ pub struct App {
     pub name: &'static str,
     /// The ArtCraft engine doing the work.
     pub engine: &'static str,
+    /// A second engine that travels inside the app (`inside_app` in `engines.json`).
+    pub with: Option<&'static str>,
     pub color: [u8; 3],
     /// Path of the exe inside a portable build: `<folder>/<exe>`. None while only planned.
     pub exe: Option<&'static str>,
@@ -34,6 +36,7 @@ pub const APPS: &[App] = &[
         id: "dwg-to-pdf",
         name: "DWG to PDF",
         engine: "CADCraft",
+        with: None,
         color: [0x3f, 0xd6, 0xb8],
         exe: Some("DWG2PDF-portable/DWG2PDF.exe"),
         pack: true,
@@ -42,6 +45,7 @@ pub const APPS: &[App] = &[
         id: "word-to-pdf",
         name: "Word to PDF",
         engine: "WordCraft",
+        with: None,
         color: [0x2d, 0x81, 0xff],
         exe: Some("WORD2PDF-portable/WORD2PDF.exe"),
         pack: true,
@@ -50,6 +54,7 @@ pub const APPS: &[App] = &[
         id: "excel-to-pdf",
         name: "Excel to PDF",
         engine: "GridCraft",
+        with: None,
         color: [0x4a, 0xd2, 0x7a],
         exe: None,
         pack: true,
@@ -58,6 +63,7 @@ pub const APPS: &[App] = &[
         id: "slides-to-pdf",
         name: "Slides to PDF",
         engine: "DeckCraft",
+        with: None,
         color: [0xff, 0xc1, 0x4d],
         exe: None,
         pack: true,
@@ -66,6 +72,7 @@ pub const APPS: &[App] = &[
         id: "pdf-tools",
         name: "PDF Tools",
         engine: "PdfCraft",
+        with: None,
         color: [0xff, 0x62, 0x59],
         exe: None,
         pack: true,
@@ -74,6 +81,7 @@ pub const APPS: &[App] = &[
         id: "image-converter",
         name: "Image Converter",
         engine: "PhotoCraft",
+        with: None,
         color: [0xb0, 0x8c, 0xff],
         exe: None,
         pack: true,
@@ -82,6 +90,7 @@ pub const APPS: &[App] = &[
         id: "audio-converter",
         name: "Audio Converter",
         engine: "SoundCraft",
+        with: None,
         color: [0xff, 0x7a, 0xc8],
         exe: None,
         pack: true,
@@ -90,6 +99,7 @@ pub const APPS: &[App] = &[
         id: "video-converter",
         name: "Video Converter",
         engine: "FilmCraft",
+        with: None,
         color: [0x4d, 0xc8, 0xff],
         exe: None,
         pack: true,
@@ -98,7 +108,17 @@ pub const APPS: &[App] = &[
         id: "ebook-converter",
         name: "E-book Converter",
         engine: "WordCraft",
+        with: Some("VectorCraft"),
         color: [0xe8, 0xb0, 0x5a],
+        exe: None,
+        pack: true,
+    },
+    App {
+        id: "mail-converter",
+        name: "Mail Converter",
+        engine: "WordCraft",
+        with: Some("MailCraft"),
+        color: [0xff, 0x92, 0x40],
         exe: None,
         pack: true,
     },
@@ -108,9 +128,9 @@ pub const APPS: &[App] = &[
 /// in the app's own `dist` folder.
 pub fn locate(app: &App) -> Option<PathBuf> {
     let here = std::env::current_exe().ok()?;
-    let rust_exe = format!("{}.exe", app.id);
+    let rust_exe = vf_core::platform::exe(app.id);
     for base in here.parent()?.ancestors() {
-        // Rust apps: `apps/<id>/<id>.exe` (or, in the source tree, the cargo release folder).
+        // Rust apps: `apps/<id>/<id>.exe` (`<id>` on Linux; in the source tree, the cargo release folder).
         let mut candidates = vec![base.join("apps").join(app.id).join(&rust_exe), base.join("target").join("release").join(&rust_exe)];
         // Python apps: `apps/<folder>/<exe>` or the app's own `dist` folder.
         if let Some(rel) = app.exe {
@@ -136,16 +156,35 @@ mod tests {
     fn the_hub_catalog_is_complete_and_matches_the_code() {
         assert!(i18n::gaps(CATALOG).is_empty(), "missing translations: {:?}", i18n::gaps(CATALOG));
         let keys: Vec<&str> = CATALOG.lines().skip(1).filter_map(|l| l.split('\t').next()).collect();
-        let sources = [include_str!("main.rs"), include_str!("settings.rs"), include_str!("catalog.rs")].join("\n");
+        // catalog.rs last: the split('"') below has one quote, which would shift every file after it
+        let sources = [include_str!("main.rs"), include_str!("settings.rs"), include_str!("recipes.rs"), include_str!("menu.rs"), include_str!("catalog.rs")].join("\n");
         let mut used: Vec<String> = Vec::new();
         for part in sources.split('"').skip(1).step_by(2) {
-            if part.starts_with("hub.") && part.chars().all(|c| c.is_ascii_alphanumeric() || "._-".contains(c)) {
+            if ["hub.", "rec.", "menu.", "tray."].iter().any(|p| part.starts_with(p)) && !part.ends_with(".rs") && !part.ends_with('.') && part.chars().all(|c| c.is_ascii_alphanumeric() || "._-".contains(c)) {
                 used.push(part.to_owned());
             }
+        }
+        // built with format! in recipes.rs
+        for kind in vf_core::recipe::Step::KINDS {
+            used.push(format!("rec.step_{kind}"));
+        }
+        for level in vf_core::recipe::Level::ALL {
+            used.push(format!("rec.level_{}", level.word()));
         }
         for app in APPS {
             used.push(format!("hub.app.{}.tagline", app.id));
             used.push(format!("hub.app.{}.blurb", app.id));
+        }
+        // route labels with words in them are translated (`routes::shown_label`); product names stay as they are
+        const NAMES: [&str; 6] = ["Word (DOCX)", "PowerPoint (PPTX)", "MOV (ProRes)", "Excel (XLSX)", "OGG (Vorbis)", "WebM (AV1)"];
+        for r in vf_core::routes::ROUTES {
+            let words = r.label.split(|c: char| !c.is_ascii_alphabetic()).any(|w| w.len() > 1 && w.chars().any(|c| c.is_ascii_lowercase()) && w != "WebP");
+            if words && !NAMES.contains(&r.label) {
+                let key = vf_core::routes::label_key(r.label);
+                if !used.contains(&key) {
+                    used.push(key);
+                }
+            }
         }
         for key in &used {
             // the app keys are built with format!, so the placeholder form is not a real key
@@ -155,7 +194,9 @@ mod tests {
             assert!(keys.contains(&key.as_str()), "the code asks for {key}, which is not in hub.tsv");
         }
         for key in keys {
-            assert!(used.iter().any(|u| u == key), "{key} is in hub.tsv but no code uses it");
+            // `key@linux` is the Linux wording of `key` (i18n::t picks it there): used when its key is
+            let base = key.strip_suffix("@linux").unwrap_or(key);
+            assert!(used.iter().any(|u| u == base), "{key} is in hub.tsv but no code uses it");
         }
     }
 }

@@ -1,6 +1,6 @@
 # Builds the hub and the Rust apps in release and puts the products in ..\portable, the only folder
-# that needs zipping to try voidflare on another PC:
-#   ..\portable\voidflare.exe          the hub
+# that needs zipping to try SwapCraft on another PC:
+#   ..\portable\SwapCraft.exe          the hub (and swapcraft-cli.exe, swapcraft-tray.exe, voidflare_dragdrop.dll)
 #   ..\portable\apps\<id>\<id>.exe     each app, with its engine next to it
 # Usage: powershell -File build-apps.ps1
 $ErrorActionPreference = "Stop"
@@ -12,31 +12,51 @@ Push-Location $src
 try {
     & $cargo build --release --workspace
     if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
-    $hub = Join-Path $out "voidflare.exe"
-    $old = Join-Path $out "voidflare.old.exe"
-    if (Test-Path $old) { Remove-Item -LiteralPath $old -Force -ErrorAction SilentlyContinue }
-    # a running exe cannot be overwritten but can be renamed
-    if (Test-Path $hub) { try { Remove-Item -LiteralPath $hub -Force -ErrorAction Stop } catch { Move-Item -LiteralPath $hub -Destination $old -Force } }
-    Copy-Item (Join-Path $src "target\release\voidflare-hub.exe") $hub -Force
-    Write-Host "voidflare.exe"
+    # a running exe cannot be overwritten but can be renamed: put $file in place of $dest, parking the old one
+    function Put([string]$file, [string]$dest) {
+        $old = [System.IO.Path]::ChangeExtension($dest, ".old" + [System.IO.Path]::GetExtension($dest))
+        if (Test-Path $old) { Remove-Item -LiteralPath $old -Force -ErrorAction SilentlyContinue }
+        if (Test-Path $dest) { try { Remove-Item -LiteralPath $dest -Force -ErrorAction Stop } catch { Move-Item -LiteralPath $dest -Destination $old -Force } }
+        Copy-Item $file $dest -Force
+        Write-Host (Split-Path -Leaf $dest)
+    }
+    # since 0.5 the hub is SwapCraft.exe and the command line swapcraft-cli.exe; the 0.4 names go
+    foreach ($legacy in @("voidflare.exe", "voidflare-cli.exe")) {
+        $p = Join-Path $out $legacy
+        if (Test-Path $p) { try { Remove-Item -LiteralPath $p -Force -ErrorAction Stop } catch { Move-Item -LiteralPath $p -Destination ([System.IO.Path]::ChangeExtension($p, ".old.exe")) -Force } }
+    }
+    Put (Join-Path $src "target\release\voidflare-hub.exe") (Join-Path $out "SwapCraft.exe")
     # the command line and MCP server (no window) sits beside the hub and updates with it
-    $cli = Join-Path $out "voidflare-cli.exe"
-    $oldCli = Join-Path $out "voidflare-cli.old.exe"
-    if (Test-Path $oldCli) { Remove-Item -LiteralPath $oldCli -Force -ErrorAction SilentlyContinue }
-    if (Test-Path $cli) { try { Remove-Item -LiteralPath $cli -Force -ErrorAction Stop } catch { Move-Item -LiteralPath $cli -Destination $oldCli -Force } }
-    Copy-Item (Join-Path $src "target\release\voidflare-cli.exe") $cli -Force
-    Write-Host "voidflare-cli.exe"
-    $engines = @{ "word-to-pdf" = "WordCraft"; "excel-to-pdf" = "GridCraft"; "slides-to-pdf" = "DeckCraft"; "pdf-tools" = "PdfCraft"; "dwg-to-pdf" = "CADCraft"; "image-converter" = "PhotoCraft"; "audio-converter" = "SoundCraft"; "video-converter" = "FilmCraft"; "ebook-converter" = "WordCraft" }
+    Put (Join-Path $src "target\release\swapcraft-cli.exe") (Join-Path $out "swapcraft-cli.exe")
+    # the drop bar and tray icon (resident helper): it may be running, so it is parked under a new name like the others
+    Put (Join-Path $src "target\release\swapcraft-tray.exe") (Join-Path $out "swapcraft-tray.exe")
+    # the drag-and-drop menu handler: File Explorer loads it, so it may be in use; like an exe, it can be renamed
+    $dll = Join-Path $out "voidflare_dragdrop.dll"
+    $oldDll = Join-Path $out "voidflare_dragdrop.old.dll"
+    if (Test-Path $oldDll) { Remove-Item -LiteralPath $oldDll -Force -ErrorAction SilentlyContinue }
+    if (Test-Path $dll) { try { Remove-Item -LiteralPath $dll -Force -ErrorAction Stop } catch { Move-Item -LiteralPath $dll -Destination $oldDll -Force } }
+    Copy-Item (Join-Path $src "target\release\voidflare_dragdrop.dll") $dll -Force
+    Write-Host "voidflare_dragdrop.dll"
+    # the notices of the BSD-licensed code compiled into the programs (Vorbis, Ogg, rav1e): beside the hub and every app
+    $notices = Join-Path $src "licenses\third-party\THIRD-PARTY-NOTICES.txt"
+    Copy-Item $notices $out -Force
+    $licence = Join-Path $src "..\LICENSE"
+    Copy-Item $licence $out -Force
+    $engines = @{ "word-to-pdf" = "WordCraft"; "excel-to-pdf" = "GridCraft"; "slides-to-pdf" = "DeckCraft"; "pdf-tools" = "PdfCraft"; "dwg-to-pdf" = "CADCraft"; "image-converter" = "PhotoCraft"; "audio-converter" = "SoundCraft"; "video-converter" = "FilmCraft"; "ebook-converter" = @("WordCraft", "VectorCraft"); "mail-converter" = @("WordCraft", "MailCraft") }
     $ids = Get-ChildItem (Join-Path $src "crates") -Directory -Filter "app-*" | ForEach-Object { $_.Name.Substring(4) }
     foreach ($id in $ids) {
         $dest = Join-Path $out "apps\$id"
         New-Item -ItemType Directory -Force $dest | Out-Null
         Copy-Item (Join-Path $src "target\release\$id.exe") $dest -Force
+        Copy-Item $notices $dest -Force
+        Copy-Item $licence $dest -Force
         Write-Host "apps\$id\$id.exe"
         # Each app carries its own engine, so nobody needs ArtCraft installed: the engine's command-line
         # program, its models and notices, and the MIT/Apache licence texts (all four are "MIT OR Apache-2.0").
-        $engine = $engines[$id]
-        if ($engine) {
+        # Mail Converter carries two: WordCraft (its pack engine) and MailCraft (inside its app ZIP, for .pst files);
+        # the E-book Converter likewise carries VectorCraft (for pages that are SVG drawings)
+        foreach ($engine in @($engines[$id])) {
+            if (-not $engine) { continue }
             $lower = $engine.ToLower()
             # The engines come from src\engines\, filled by fetch-engines.ps1 with the versions pinned in engines.json
             # (official releases, hash-checked; CADCraft built from source with our patch, see -BuildCadcraft).

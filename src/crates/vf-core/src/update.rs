@@ -13,7 +13,7 @@ use std::time::Duration;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-pub const REPO: &str = "Flaeren/voidflare";
+pub const REPO: &str = "Flaeren/swapcraft";
 const SUMS_NAME: &str = "SHA256SUMS.txt";
 
 #[derive(Clone, Debug, PartialEq)]
@@ -38,8 +38,13 @@ pub struct Release {
 
 impl Release {
     /// What the hub downloads to update itself: the small hub-only ZIP if the release has one, else the full bundle.
+    /// Since 0.5 a release carries two hub ZIPs: `swapcraft-hub-*` (SwapCraft.exe), which this hub takes, and
+    /// `voidflare-hub-*` (the same program as voidflare.exe), for hubs up to 0.4, which look for that name. On Linux
+    /// the same names end in `-linux-x86_64.zip` instead of `-windows.zip`.
     pub fn update_zip(&self) -> Option<&Asset> {
-        self.assets.iter().find(|a| a.name.starts_with("voidflare-hub-") && a.name.ends_with("-windows.zip")).or(self.zip.as_ref())
+        let end = format!("-{}.zip", crate::platform::RELEASE_TAG);
+        let hub = |prefix: &str| self.assets.iter().find(|a| a.name.starts_with(prefix) && a.name.ends_with(&end));
+        hub("swapcraft-hub-").or_else(|| hub("voidflare-hub-")).or(self.zip.as_ref())
     }
 
     /// The release file with exactly this name.
@@ -49,7 +54,7 @@ impl Release {
 }
 
 fn settings_file() -> Option<PathBuf> {
-    std::env::var_os("APPDATA").map(|a| PathBuf::from(a).join("voidflare").join("updates.txt"))
+    crate::platform::data_file("updates.txt")
 }
 
 /// Whether the hub looks for a newer release by itself when it starts. On unless the user turned it off
@@ -121,13 +126,21 @@ pub fn parse_release(json: &str) -> Result<Release, String> {
         version: tag.trim_start_matches(['v', 'V']).to_owned(),
         page: text("html_url"),
         notes: text("body"),
-        // The full offline bundle keeps the name `voidflare-<version>-windows.zip` (the one 0.1.0 hubs look for);
-        // a hub that sees several ZIPs prefers it over the small hub-only and per-app files.
-        zip: assets
-            .iter()
-            .find(|a| a.name.to_lowercase().ends_with("-windows.zip") && a.name.starts_with("voidflare-") && !a.name.starts_with("voidflare-hub-"))
-            .or_else(|| assets.iter().find(|a| a.name.to_lowercase().ends_with(".zip")))
-            .cloned(),
+        // The full offline bundle: `swapcraft-<version>-windows.zip` since 0.5, `voidflare-<version>-windows.zip` before
+        // (`-linux-x86_64.zip` on Linux). A hub that sees several ZIPs prefers it over the small hub-only and per-app
+        // files. Only on Windows does any ZIP do as a last resort (the first releases had other names); on Linux it
+        // would be a Windows file.
+        zip: {
+            let end = format!("-{}.zip", crate::platform::RELEASE_TAG);
+            ["swapcraft-", "voidflare-"]
+                .iter()
+                .find_map(|prefix| {
+                    let hub = format!("{prefix}hub-");
+                    assets.iter().find(|a| a.name.to_lowercase().ends_with(&end) && a.name.starts_with(prefix) && !a.name.starts_with(&hub) && !a.name.contains("-app-") && !a.name.contains("-engine-"))
+                })
+                .or_else(|| assets.iter().find(|a| cfg!(windows) && a.name.to_lowercase().ends_with(".zip")))
+                .cloned()
+        },
         sums: assets.iter().find(|a| a.name == SUMS_NAME).cloned(),
         assets,
     })
@@ -191,11 +204,16 @@ pub fn download_verified(release: &Release, dest_dir: &Path, progress: &dyn Fn(u
 /// Folder next to the hub where the update is downloaded and unpacked; it is removed afterwards.
 const STAGING: &str = ".voidflare-update";
 
-/// Where the running hub is parked while its replacement takes its name (`voidflare.exe` -> `voidflare.old.exe`).
-/// Windows lets a running program be renamed but not overwritten.
+/// Where the running hub is parked while its replacement takes its name (`voidflare.exe` -> `voidflare.old.exe`;
+/// the drag-and-drop DLL, which Explorer may have loaded, likewise -> `voidflare_dragdrop.old.dll`).
+/// Windows lets a running program or a loaded DLL be renamed but not overwritten.
 pub fn old_name(exe: &Path) -> PathBuf {
     let stem = exe.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "voidflare".to_owned());
-    exe.with_file_name(format!("{stem}.old.exe"))
+    match exe.extension() {
+        Some(ext) => exe.with_file_name(format!("{stem}.old.{}", ext.to_string_lossy())),
+        // Linux programs have no extension: `swapcraft` -> `swapcraft.old`
+        None => exe.with_file_name(format!("{stem}.old")),
+    }
 }
 
 /// Downloads the release ZIP, checks its SHA-256, and replaces the running hub with the `voidflare.exe` inside it.
@@ -217,32 +235,145 @@ pub fn install_hub_at(exe: &Path, release: &Release, progress: &dyn Fn(u64, u64)
     result.map(|()| exe.to_path_buf())
 }
 
-/// Unpacks `zip` inside `work` and puts its `voidflare.exe` in place of `exe`.
+/// Unpacks `zip` inside `work` and puts its hub (`SwapCraft.exe`, or `voidflare.exe` in a ZIP made before 0.5)
+/// in place of `exe`.
 pub fn install_from_zip(zip: &Path, exe: &Path, work: &Path) -> Result<(), String> {
     let unpacked = work.join("unpacked");
     crate::packs::extract_zip(zip, &unpacked, &AtomicBool::new(false))?;
-    let new = unpacked.join("voidflare.exe");
-    let mut head = [0u8; 2];
-    let ok = fs::File::open(&new).and_then(|mut f| f.read_exact(&mut head)).is_ok() && &head == b"MZ";
-    if !ok {
-        return Err("The update has no usable voidflare.exe; nothing was changed.".to_owned());
-    }
+    let new = [HUB_NAME, LEGACY_HUB_NAME].iter().map(|n| unpacked.join(n)).find(|p| is_exe(p));
+    let Some(new) = new else {
+        return Err("The update has no usable SwapCraft.exe; nothing was changed.".to_owned());
+    };
     replace_exe(exe, &new)?;
     // The command-line program (and MCP server) travels with the hub: replace it too when the update has one.
     // Best effort: an MCP client may be holding it, and a stale command line never stops the hub.
-    let new_cli = unpacked.join(CLI_NAME);
+    let new_cli = [CLI_NAME, LEGACY_CLI_NAME].iter().map(|n| unpacked.join(n)).find(|p| is_exe(p)).unwrap_or_else(|| unpacked.join(CLI_NAME));
     if is_exe(&new_cli) {
-        let _ = replace_exe(&exe.with_file_name(CLI_NAME), &new_cli);
+        let cli = place_for(exe, CLI_NAME);
+        if cli.exists() {
+            let _ = replace_exe(&cli, &new_cli);
+        } else {
+            let _ = fs::rename(&new_cli, &cli);
+        }
     }
+    // So does the drag-and-drop DLL (same name, so the registry entry stays right). Explorer may have it loaded:
+    // the old one is parked under a new name and Explorer picks up the new one the next time it loads it. Best
+    // effort: an old DLL keeps working with the new hub.
+    let dll = place_for(exe, DRAG_DLL);
+    let new_dll = unpacked.join(DRAG_DLL);
+    if is_exe(&new_dll) {
+        if dll.exists() {
+            let _ = replace_exe(&dll, &new_dll);
+        } else {
+            let _ = fs::rename(&new_dll, &dll);
+        }
+    }
+    // The drop bar's program too. It may be running (it lives in the notification area): the old one is parked under
+    // a new name and the new one is picked up the next time it starts. Best effort, like the others.
+    place_tray(exe, &unpacked);
     Ok(())
 }
 
-/// The command-line program that sits beside the hub.
-pub const CLI_NAME: &str = "voidflare-cli.exe";
+/// Where the new copy of a helper goes (its folder is made when missing). A copy still beside the hub is replaced
+/// where it is: left there, the next start would move it over the new one in `bin\`.
+fn place_for(exe: &Path, name: &str) -> PathBuf {
+    let beside = exe.with_file_name(name);
+    if beside.is_file() {
+        return beside;
+    }
+    let place = crate::layout::helper_place(exe, name);
+    if let Some(dir) = place.parent() {
+        let _ = fs::create_dir_all(dir);
+    }
+    place
+}
 
+/// Puts the drop bar's program from the unpacked ZIP beside `exe`, replacing the one there. Best effort.
+fn place_tray(exe: &Path, unpacked: &Path) {
+    let tray = place_for(exe, crate::tray::EXE_NAME);
+    let new_tray = unpacked.join(crate::tray::EXE_NAME);
+    if is_exe(&new_tray) {
+        if tray.exists() {
+            let _ = replace_exe(&tray, &new_tray);
+        } else {
+            let _ = fs::rename(&new_tray, &tray);
+        }
+    }
+}
+
+/// A hub brought up from 0.7 by its own updater has no drop bar beside it (that updater only knew the hub, the command
+/// line and the DLL). This fetches the latest release's hub ZIP, checks its SHA-256 and takes only the drop bar's
+/// program out of it, beside the running hub. Nothing else is touched. Returns where the program is now.
+pub fn fetch_tray(progress: &dyn Fn(u64, u64), cancel: &AtomicBool) -> Result<PathBuf, String> {
+    let exe = std::env::current_exe().map_err(|e| format!("Cannot tell where voidflare is installed: {e}"))?;
+    let release = latest()?;
+    fetch_tray_at(&exe, &release, progress, cancel)
+}
+
+/// `fetch_tray` for the hub at `exe` and a release already read.
+pub fn fetch_tray_at(exe: &Path, release: &Release, progress: &dyn Fn(u64, u64), cancel: &AtomicBool) -> Result<PathBuf, String> {
+    let dir = exe.parent().ok_or("Cannot tell which folder voidflare is in.")?;
+    let staging = dir.join(STAGING);
+    let _ = fs::remove_dir_all(&staging);
+    let result = download_verified(release, &staging, progress, cancel).and_then(|zip| tray_from_zip(&zip, exe, &staging));
+    let _ = fs::remove_dir_all(&staging);
+    result
+}
+
+/// Unpacks `zip` inside `work` and puts the drop bar's program beside `exe`.
+pub fn tray_from_zip(zip: &Path, exe: &Path, work: &Path) -> Result<PathBuf, String> {
+    let unpacked = work.join("unpacked");
+    crate::packs::extract_zip(zip, &unpacked, &AtomicBool::new(false))?;
+    if !is_exe(&unpacked.join(crate::tray::EXE_NAME)) {
+        return Err(format!("The release has no {}; nothing was changed.", crate::tray::EXE_NAME));
+    }
+    place_tray(exe, &unpacked);
+    let placed = place_for(exe, crate::tray::EXE_NAME);
+    if is_exe(&placed) { Ok(placed) } else { Err(format!("Cannot put {} next to the hub.", crate::tray::EXE_NAME)) }
+}
+
+/// The drag-and-drop menu handler that sits beside the hub.
+pub const DRAG_DLL: &str = voidflare_dragdrop::config::DLL_NAME;
+
+/// The hub program (`swapcraft` on Linux, lower case as programs are there).
+pub const HUB_NAME: &str = if cfg!(windows) { "SwapCraft.exe" } else { "swapcraft" };
+/// Its name up to 0.4 (Windows only: there was no Linux version then).
+pub const LEGACY_HUB_NAME: &str = if cfg!(windows) { "voidflare.exe" } else { "voidflare" };
+/// The command-line program that sits beside the hub.
+pub const CLI_NAME: &str = if cfg!(windows) { "swapcraft-cli.exe" } else { "swapcraft-cli" };
+/// Its name up to 0.4.
+pub const LEGACY_CLI_NAME: &str = if cfg!(windows) { "voidflare-cli.exe" } else { "voidflare-cli" };
+
+/// 0.5 renames the programs: a hub that starts as `voidflare.exe` gives itself the name `SwapCraft.exe`, and
+/// `voidflare-cli.exe` next to it becomes `swapcraft-cli.exe`. Windows lets a running program be renamed. Returns the
+/// new path of the hub when it was renamed (the caller starts it and ends), None when there was nothing to do. A
+/// failure leaves the hub where it was: it keeps working under the old name and tries again at the next start.
+pub fn rename_legacy(exe: &Path) -> Result<Option<PathBuf>, String> {
+    let is_legacy = exe.file_name().is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case(LEGACY_HUB_NAME));
+    if !is_legacy {
+        return Ok(None);
+    }
+    let target = exe.with_file_name(HUB_NAME);
+    if target.exists() {
+        // an older copy of the new name (or a half-done rename): the running program is the one to keep
+        fs::remove_file(&target).map_err(|e| format!("Cannot replace {}: {e}", target.display()))?;
+    }
+    fs::rename(exe, &target).map_err(|e| format!("Cannot rename {}: {e}", exe.display()))?;
+    let (old_cli, new_cli) = (exe.with_file_name(LEGACY_CLI_NAME), exe.with_file_name(CLI_NAME));
+    if old_cli.exists() {
+        // best effort: an MCP client may be holding the old one
+        if !new_cli.exists() || fs::remove_file(&new_cli).is_ok() {
+            let _ = fs::rename(&old_cli, &new_cli);
+        }
+    }
+    Ok(Some(target))
+}
+
+/// A Windows program (or DLL) starts with `MZ`, a Linux one with `\x7fELF`.
 fn is_exe(p: &Path) -> bool {
-    let mut head = [0u8; 2];
-    fs::File::open(p).and_then(|mut f| f.read_exact(&mut head)).is_ok() && &head == b"MZ"
+    let mut head = [0u8; 4];
+    let read = fs::File::open(p).and_then(|mut f| f.read_exact(&mut head)).is_ok();
+    read && if cfg!(windows) { head.starts_with(b"MZ") } else { &head == b"\x7fELF" }
 }
 
 /// `exe` is renamed to its `.old.exe` name, `new` takes its place; if that fails the old one is put back.
@@ -262,7 +393,11 @@ pub fn replace_exe(exe: &Path, new: &Path) -> Result<(), String> {
 pub fn cleanup_after_update() {
     if let Ok(exe) = std::env::current_exe() {
         let _ = fs::remove_file(old_name(&exe));
-        let _ = fs::remove_file(old_name(&exe.with_file_name(CLI_NAME)));
+        // fails while a program still runs or Explorer has the old DLL loaded; a later start removes it
+        for name in crate::layout::HELPERS {
+            let _ = fs::remove_file(old_name(&exe.with_file_name(name)));
+            let _ = fs::remove_file(old_name(&crate::layout::helper_place(&exe, name)));
+        }
         if let Some(dir) = exe.parent() {
             let _ = fs::remove_dir_all(dir.join(STAGING));
         }
@@ -287,6 +422,29 @@ pub fn fetch_text(url: &str) -> Result<String, String> {
         .body_mut()
         .read_to_string()
         .map_err(http_error)
+}
+
+/// The most downloads the hub offers to run at once, short of "no limit".
+pub const MAX_AT_ONCE: u8 = 4;
+
+/// How many apps the hub installs or updates at once: 1 to [`MAX_AT_ONCE`], or 0 for no limit. One unless the user
+/// chose otherwise.
+pub fn at_once() -> u8 {
+    parse_at_once(crate::platform::data_file("downloads.txt").and_then(|p| fs::read_to_string(p).ok()).as_deref())
+}
+
+pub fn set_at_once(n: u8) {
+    if let Some(path) = crate::platform::data_file("downloads.txt") {
+        if let Some(dir) = path.parent() {
+            let _ = fs::create_dir_all(dir);
+        }
+        let _ = fs::write(path, format!("{n}\n"));
+    }
+}
+
+/// A missing or unreadable file means one; a number above the choices counts as the highest.
+fn parse_at_once(saved: Option<&str>) -> u8 {
+    saved.and_then(|s| s.trim().parse::<u8>().ok()).map_or(1, |n| n.min(MAX_AT_ONCE))
 }
 
 /// Downloads one release file into `dest_dir`, checks it against `expected` (a lower-case SHA-256) and only then
@@ -344,6 +502,7 @@ pub fn fetch_verified(zip: &Asset, expected: &str, dest_dir: &Path, progress: &d
 mod tests {
     use super::*;
 
+    #[cfg(windows)]
     const SAMPLE: &str = r#"{
       "tag_name": "v0.2.0",
       "html_url": "https://github.com/Flaeren/voidflare/releases/tag/v0.2.0",
@@ -353,6 +512,15 @@ mod tests {
         {"name": "SHA256SUMS.txt", "browser_download_url": "https://example.test/s.txt", "size": 120}
       ]
     }"#;
+
+    #[test]
+    fn the_number_of_downloads_at_once_is_read_safely() {
+        assert_eq!(parse_at_once(None), 1);
+        assert_eq!(parse_at_once(Some("nonsense")), 1);
+        assert_eq!(parse_at_once(Some("3\n")), 3);
+        assert_eq!(parse_at_once(Some("0")), 0, "no limit");
+        assert_eq!(parse_at_once(Some("9")), MAX_AT_ONCE);
+    }
 
     #[test]
     fn versions_compare_by_number_not_text() {
@@ -366,6 +534,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(windows)]
     fn a_release_is_read_from_the_github_json() {
         let r = parse_release(SAMPLE).unwrap();
         assert_eq!(r.version, "0.2.0");
@@ -377,6 +546,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(windows)]
     fn with_several_zips_the_full_bundle_is_the_update_file() {
         // The small hub and the per-app ZIPs come first on purpose: a 0.1.0 hub must still pick the full bundle.
         let json = r#"{"tag_name": "v0.2.0", "assets": [
@@ -394,6 +564,43 @@ mod tests {
         // No bundle at all: fall back to any ZIP, as before.
         let only_app = r#"{"tag_name": "v0.2.0", "assets": [{"name": "a.zip", "browser_download_url": "https://e.test/a.zip", "size": 1}]}"#;
         assert_eq!(parse_release(only_app).unwrap().zip.unwrap().name, "a.zip");
+    }
+
+    /// A release carries the Windows and the Linux files side by side; each hub takes only its own, and on Linux
+    /// the hub (and its command line) is swapped for the Linux programs in the hub ZIP.
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn a_linux_hub_takes_only_the_linux_files_and_replaces_itself() {
+        let json = r#"{"tag_name": "v0.6.0", "assets": [
+          {"name": "swapcraft-hub-0.6.0-windows.zip", "browser_download_url": "https://e.test/hw.zip", "size": 1},
+          {"name": "swapcraft-0.6.0-windows.zip", "browser_download_url": "https://e.test/fw.zip", "size": 1},
+          {"name": "swapcraft-app-word-to-pdf-0.6.0-windows-x64.zip", "browser_download_url": "https://e.test/aw.zip", "size": 1},
+          {"name": "swapcraft-hub-0.6.0-linux-x86_64.zip", "browser_download_url": "https://e.test/hl.zip", "size": 1},
+          {"name": "swapcraft-0.6.0-linux-x86_64.zip", "browser_download_url": "https://e.test/fl.zip", "size": 1},
+          {"name": "swapcraft-app-word-to-pdf-0.6.0-linux-x86_64.zip", "browser_download_url": "https://e.test/al.zip", "size": 1},
+          {"name": "SHA256SUMS.txt", "browser_download_url": "https://e.test/s.txt", "size": 1}]}"#;
+        let r = parse_release(json).unwrap();
+        assert_eq!(r.zip.as_ref().unwrap().name, "swapcraft-0.6.0-linux-x86_64.zip", "the full bundle for Linux");
+        assert_eq!(r.update_zip().unwrap().name, "swapcraft-hub-0.6.0-linux-x86_64.zip", "the hub updates from its own small ZIP");
+        let windows_only = r#"{"tag_name": "v0.5.0", "assets": [{"name": "swapcraft-0.5.0-windows.zip", "browser_download_url": "https://e.test/w.zip", "size": 1}]}"#;
+        assert!(parse_release(windows_only).unwrap().zip.is_none(), "a release without Linux files offers nothing to download");
+
+        let root = std::env::temp_dir().join(format!("vf-hub-swap-linux-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("apps/word")).unwrap();
+        fs::write(root.join("apps/word/word"), b"\x7fELF-app-keeps-this").unwrap();
+        let exe = root.join("swapcraft");
+        fs::write(&exe, b"\x7fELF-old-hub").unwrap();
+        fs::write(root.join("swapcraft-cli"), b"\x7fELF-old-cli").unwrap();
+        let zip = root.join("update.zip");
+        zip_with(&zip, &[("swapcraft", b"\x7fELF-new-hub"), ("swapcraft-cli", b"\x7fELF-new-cli"), ("SwapCraft.exe", b"MZ-windows"), ("README.txt", b"hi")]);
+        install_from_zip(&zip, &exe, &root.join(".work")).expect("the swap works");
+        assert_eq!(fs::read(&exe).unwrap(), b"\x7fELF-new-hub");
+        assert_eq!(fs::read(root.join("swapcraft.old")).unwrap(), b"\x7fELF-old-hub", "the old hub is parked, not lost");
+        assert_eq!(fs::read(root.join("swapcraft-cli")).unwrap(), b"\x7fELF-new-cli");
+        assert_eq!(fs::read(root.join("apps/word/word")).unwrap(), b"\x7fELF-app-keeps-this");
+        assert!(!root.join("SwapCraft.exe").exists() && !root.join("README.txt").exists());
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
@@ -467,29 +674,147 @@ mod tests {
     }
 
     #[test]
+    #[cfg(windows)]
     fn the_hub_is_replaced_and_the_apps_are_left_alone() {
         let root = std::env::temp_dir().join(format!("vf-hub-swap-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(root.join("apps/word")).unwrap();
         fs::write(root.join("apps/word/word.exe"), b"MZ-app-keeps-this").unwrap();
-        let exe = root.join("voidflare.exe");
+        let exe = root.join("SwapCraft.exe");
         fs::write(&exe, b"MZ-old-hub").unwrap();
         let zip = root.join("update.zip");
         // a full bundle: the hub plus an app that must NOT be taken
-        zip_with(&zip, &[("voidflare.exe", b"MZ-new-hub"), ("voidflare-cli.exe", b"MZ-new-cli"), ("apps/word/word.exe", b"MZ-new-app"), ("README.txt", b"hi")]);
-        fs::write(root.join("voidflare-cli.exe"), b"MZ-old-cli").unwrap();
+        zip_with(&zip, &[("SwapCraft.exe", b"MZ-new-hub"), ("swapcraft-cli.exe", b"MZ-new-cli"), ("apps/word/word.exe", b"MZ-new-app"), ("README.txt", b"hi")]);
+        fs::write(root.join("swapcraft-cli.exe"), b"MZ-old-cli").unwrap();
 
         install_from_zip(&zip, &exe, &root.join(".work")).expect("the swap works");
         assert_eq!(fs::read(&exe).unwrap(), b"MZ-new-hub");
-        assert_eq!(fs::read(root.join("voidflare.old.exe")).unwrap(), b"MZ-old-hub", "the old hub is parked, not lost");
+        assert_eq!(fs::read(root.join("SwapCraft.old.exe")).unwrap(), b"MZ-old-hub", "the old hub is parked, not lost");
         assert_eq!(fs::read(root.join("apps/word/word.exe")).unwrap(), b"MZ-app-keeps-this", "installed apps are untouched");
         assert!(!root.join("README.txt").exists(), "nothing but the hub (and its command line) is copied out");
-        assert_eq!(fs::read(root.join("voidflare-cli.exe")).unwrap(), b"MZ-new-cli", "the command line travels with the hub");
-        assert_eq!(fs::read(root.join("voidflare-cli.old.exe")).unwrap(), b"MZ-old-cli");
+        assert_eq!(fs::read(root.join("swapcraft-cli.exe")).unwrap(), b"MZ-new-cli", "the command line travels with the hub");
+        assert_eq!(fs::read(root.join("swapcraft-cli.old.exe")).unwrap(), b"MZ-old-cli");
         let _ = fs::remove_dir_all(&root);
     }
 
+    #[test]
+    #[cfg(windows)]
+    fn the_drop_bar_program_travels_with_the_hub() {
+        let root = std::env::temp_dir().join(format!("vf-hub-tray-zip-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let exe = root.join("SwapCraft.exe");
+        fs::write(&exe, b"MZ-old-hub").unwrap();
+        fs::write(root.join("swapcraft-tray.exe"), b"MZ-old-tray").unwrap();
+        let zip = root.join("update.zip");
+        zip_with(&zip, &[("SwapCraft.exe", b"MZ-new-hub"), ("swapcraft-tray.exe", b"MZ-new-tray")]);
+        install_from_zip(&zip, &exe, &root.join(".work")).expect("the swap works");
+        assert_eq!(fs::read(root.join("swapcraft-tray.exe")).unwrap(), b"MZ-new-tray");
+        assert_eq!(fs::read(root.join("swapcraft-tray.old.exe")).unwrap(), b"MZ-old-tray", "a running copy is parked, not lost");
+        // a hub that never had the bar gets it too
+        let _ = fs::remove_file(root.join("swapcraft-tray.exe"));
+        zip_with(&zip, &[("SwapCraft.exe", b"MZ-newer-hub"), ("swapcraft-tray.exe", b"MZ-newer-tray")]);
+        install_from_zip(&zip, &exe, &root.join(".work2")).expect("the swap works");
+        assert_eq!(fs::read(root.join("bin").join("swapcraft-tray.exe")).unwrap(), b"MZ-newer-tray");
+        // and once it lives there, that is where it is replaced
+        zip_with(&zip, &[("SwapCraft.exe", b"MZ-newest-hub"), ("swapcraft-tray.exe", b"MZ-newest-tray")]);
+        install_from_zip(&zip, &exe, &root.join(".work3")).expect("the swap works");
+        assert_eq!(fs::read(root.join("bin").join("swapcraft-tray.exe")).unwrap(), b"MZ-newest-tray");
+        assert!(!root.join("swapcraft-tray.exe").exists());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    #[cfg(windows)]
+    #[ignore = "downloads the published release"]
+    fn the_published_release_gives_the_drop_bar() {
+        let root = std::env::temp_dir().join(format!("vf-hub-real-tray-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let exe = root.join("SwapCraft.exe");
+        fs::write(&exe, b"MZ-my-hub").unwrap();
+        let release = latest().expect("the release is found");
+        let placed = fetch_tray_at(&exe, &release, &|_, _| {}, &AtomicBool::new(false)).expect("the bar is downloaded and verified");
+        assert!(fs::metadata(&placed).unwrap().len() > 1_000_000, "a real program, not a stub");
+        assert!(!root.join(STAGING).exists(), "the staging folder is gone");
+        assert_eq!(fs::read(&exe).unwrap(), b"MZ-my-hub");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn a_hub_without_the_drop_bar_fetches_only_that_program() {
+        let root = std::env::temp_dir().join(format!("vf-hub-fetch-tray-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let exe = root.join("SwapCraft.exe");
+        fs::write(&exe, b"MZ-my-hub").unwrap();
+        let zip = root.join("hub.zip");
+        zip_with(&zip, &[("SwapCraft.exe", b"MZ-zip-hub"), ("swapcraft-cli.exe", b"MZ-zip-cli"), ("swapcraft-tray.exe", b"MZ-zip-tray")]);
+        let placed = tray_from_zip(&zip, &exe, &root.join(".work")).expect("the bar is taken out");
+        assert_eq!(placed, root.join("bin").join("swapcraft-tray.exe"));
+        assert_eq!(fs::read(&placed).unwrap(), b"MZ-zip-tray");
+        assert_eq!(fs::read(&exe).unwrap(), b"MZ-my-hub", "the running hub is left alone");
+        assert!(!root.join("swapcraft-cli.exe").exists(), "nothing else is taken");
+        // a ZIP without the bar is an error and changes nothing
+        let _ = fs::remove_file(&placed);
+        zip_with(&zip, &[("SwapCraft.exe", b"MZ-zip-hub")]);
+        assert!(tray_from_zip(&zip, &exe, &root.join(".work2")).is_err());
+        assert!(!placed.exists());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn a_zip_made_before_0_5_still_updates_the_hub() {
+        let root = std::env::temp_dir().join(format!("vf-hub-legacy-zip-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let exe = root.join("SwapCraft.exe");
+        fs::write(&exe, b"MZ-old-hub").unwrap();
+        let zip = root.join("update.zip");
+        zip_with(&zip, &[("voidflare.exe", b"MZ-new-hub"), ("voidflare-cli.exe", b"MZ-new-cli")]);
+        install_from_zip(&zip, &exe, &root.join(".work")).expect("the swap works");
+        assert_eq!(fs::read(&exe).unwrap(), b"MZ-new-hub");
+        assert_eq!(fs::read(root.join("bin").join("swapcraft-cli.exe")).unwrap(), b"MZ-new-cli", "the old command line arrives under the new name");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn voidflare_exe_renames_itself_to_swapcraft_exe() {
+        let root = std::env::temp_dir().join(format!("vf-rename-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let old = root.join("voidflare.exe");
+        fs::write(&old, b"MZ-hub").unwrap();
+        fs::write(root.join("voidflare-cli.exe"), b"MZ-cli").unwrap();
+        fs::write(root.join("SwapCraft.exe"), b"MZ-stale").unwrap();
+        let new = rename_legacy(&old).expect("renamed").expect("there was something to do");
+        assert_eq!(new, root.join("SwapCraft.exe"));
+        assert_eq!(fs::read(&new).unwrap(), b"MZ-hub", "the running program wins over a stale copy of the new name");
+        assert!(!old.exists() && !root.join("voidflare-cli.exe").exists());
+        assert_eq!(fs::read(root.join("swapcraft-cli.exe")).unwrap(), b"MZ-cli");
+        assert_eq!(rename_legacy(&new).unwrap(), None, "a hub already called SwapCraft.exe is left alone");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn the_new_hub_zip_wins_over_the_legacy_one() {
+        let json = r#"{"tag_name": "v0.5.0", "html_url": "https://e.test/r", "assets": [
+          {"name": "voidflare-app-word-to-pdf-0.5.0-windows-x64.zip", "browser_download_url": "https://e.test/a.zip", "size": 1},
+          {"name": "voidflare-hub-0.5.0-windows.zip", "browser_download_url": "https://e.test/old.zip", "size": 1},
+          {"name": "swapcraft-hub-0.5.0-windows.zip", "browser_download_url": "https://e.test/new.zip", "size": 1},
+          {"name": "swapcraft-0.5.0-windows.zip", "browser_download_url": "https://e.test/full.zip", "size": 1}
+        ]}"#;
+        let r = parse_release(json).unwrap();
+        assert_eq!(r.update_zip().unwrap().name, "swapcraft-hub-0.5.0-windows.zip");
+        assert_eq!(r.zip.as_ref().unwrap().name, "swapcraft-0.5.0-windows.zip");
+    }
+
     /// A tiny web server on a free local port: every path in `routes` answers with its bytes, anything else is 404.
+    #[cfg(windows)]
     fn serve(routes: Vec<(String, Vec<u8>)>) -> String {
         use std::io::BufRead;
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -522,6 +847,7 @@ mod tests {
 
     /// The whole chain the hub's UPDATE NOW runs, minus the window: download, checksum, unpack, swap.
     #[test]
+    #[cfg(windows)]
     fn update_now_downloads_verifies_and_replaces_the_hub() {
         let root = std::env::temp_dir().join(format!("vf-hub-e2e-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);

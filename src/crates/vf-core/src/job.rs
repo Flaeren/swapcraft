@@ -48,7 +48,8 @@ pub enum Destination {
 /// (lower case, without the dot). Office lock files (`~$name.docx`) are not documents.
 pub fn collect(paths: &[PathBuf], exts: &[&str], recursive: bool) -> Vec<PathBuf> {
     fn is_doc(p: &Path, exts: &[&str]) -> bool {
-        let ext = p.extension().and_then(|e| e.to_str()).map(str::to_lowercase).unwrap_or_default();
+        // a file with no extension counts by its content (Linux text editors save "notes", not "notes.txt")
+        let ext = crate::sniff::ext_or_kind(p);
         let lock = p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("~$"));
         p.is_file() && !lock && exts.contains(&ext.as_str())
     }
@@ -78,15 +79,35 @@ pub fn collect(paths: &[PathBuf], exts: &[&str], recursive: bool) -> Vec<PathBuf
     found
 }
 
-/// `name.pdf`, or `name (2).pdf` and so on if it exists.
-pub fn unique_path(path: &Path) -> PathBuf {
-    if !path.exists() {
-        return path.to_path_buf();
+/// The longest file name a folder takes: 255 bytes on Linux (and 255 characters on Windows, counted here in bytes
+/// as well, the stricter of the two).
+const MAX_NAME: usize = 255;
+
+/// `stem` and `suffix` (an " (2)" and the extension) as one name of at most [`MAX_NAME`] bytes: when it is longer,
+/// the stem is cut (on a character boundary) and the suffix kept, so a name near the limit still gets its " (2)"
+/// and a long name still keeps its extension.
+fn fitted_name(stem: &str, suffix: &str) -> String {
+    let room = MAX_NAME.saturating_sub(suffix.len());
+    if stem.len() <= room {
+        return format!("{stem}{suffix}");
     }
+    let mut end = room;
+    while end > 0 && !stem.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}{suffix}", &stem[..end])
+}
+
+/// `name.pdf`, or `name (2).pdf` and so on if it exists. A name too long for the file system is shortened first.
+pub fn unique_path(path: &Path) -> PathBuf {
     let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("out");
     let ext = path.extension().and_then(|s| s.to_str()).map(|e| format!(".{e}")).unwrap_or_default();
+    let first = path.with_file_name(fitted_name(stem, &ext));
+    if !first.exists() {
+        return first;
+    }
     (2..)
-        .map(|n| path.with_file_name(format!("{stem} ({n}){ext}")))
+        .map(|n| path.with_file_name(fitted_name(stem, &format!(" ({n}){ext}"))))
         .find(|c| !c.exists())
         .expect("an unused name exists")
 }
@@ -122,12 +143,27 @@ pub fn convert_one_noted(spec: &Spec, src: &Path, out_dir: &Path, note: &dyn Fn(
 
 fn run_in(tmp: &Path, spec: &Spec, src: &Path, out_dir: &Path, note: &dyn Fn(String)) -> Result<PathBuf, String> {
     let target = tmp.join(format!("out.{}", spec.out_ext));
+    let (args, max_side) = split_max_side(&spec.extra_args);
+    // an image larger than the limit asked for is resized on the way out; anything else is a plain conversion
+    let resize = match max_side {
+        Some(limit) => image_size(spec, src, tmp)?.filter(|(w, h)| w.max(*h) > f64::from(limit)).map(|size| fitted(size, f64::from(limit))),
+        None => None,
+    };
     let mut cmd = Command::new(&spec.cli);
-    cmd.arg("convert").arg(src).arg(&target).args(&spec.extra_args);
+    match resize {
+        Some(size) => resize_command(&mut cmd, src, size, &target),
+        None => {
+            cmd.arg("convert").arg(src).arg(&target);
+        }
+    }
+    cmd.args(&args);
     for (k, v) in &spec.env {
         cmd.env(k, v);
     }
-    run_command(&mut cmd, tmp)?;
+    match run_command(&mut cmd, tmp) {
+        Err(e) if e.contains(ICO_TOO_BIG) => shrink_to_icon(spec, src, &target, tmp)?,
+        other => other?,
+    }
     if !target.is_file() {
         return Err("the engine finished but wrote no file".to_owned());
     }
@@ -139,6 +175,63 @@ fn run_in(tmp: &Path, spec: &Spec, src: &Path, out_dir: &Path, note: &dyn Fn(Str
     deliver(&target, out_dir, &format!("{stem}.{}", spec.out_ext))
 }
 
+/// What PhotoCraft says when an image is larger than an icon can be (an ICO holds at most 256x256).
+const ICO_TOO_BIG: &str = "exceeds the format maximum of 256x256";
+
+/// Not an engine option: `--max-side N` in a `Spec` asks for an image no larger than N pixels on its longer side.
+/// It is taken out of the arguments before the engine sees them. Only the image converter sets it.
+pub const MAX_SIDE: &str = "--max-side";
+
+fn split_max_side(args: &[String]) -> (Vec<String>, Option<u32>) {
+    let mut rest = args.to_vec();
+    let mut max = None;
+    if let Some(i) = rest.iter().position(|a| a == MAX_SIDE) {
+        let end = (i + 2).min(rest.len());
+        max = rest.drain(i..end).nth(1).and_then(|n| n.parse().ok()).filter(|n| *n > 0);
+    }
+    (rest, max)
+}
+
+/// Width and height of an image as PhotoCraft reads it, or `None` if it does not say.
+fn image_size(spec: &Spec, src: &Path, tmp: &Path) -> Result<Option<(f64, f64)>, String> {
+    let mut probe = Command::new(&spec.cli);
+    probe.arg("run").arg(src).args(["--cmd", "image.imageSize"]);
+    run_command(&mut probe, tmp)?;
+    // `run` prints {"command":"image.imageSize","result":{"height":H,"width":W}}
+    let printed = fs::read_to_string(tmp.join("stdout.txt")).map_err(|e| e.to_string())?;
+    let size = printed.lines().find_map(|l| serde_json::from_str::<serde_json::Value>(l).ok()).and_then(|v| {
+        let r = &v["result"];
+        Some((r["width"].as_f64()?, r["height"].as_f64()?))
+    });
+    Ok(size.filter(|(w, h)| *w > 0.0 && *h > 0.0))
+}
+
+/// The size with its longer side at `limit`, proportions kept.
+fn fitted((w, h): (f64, f64), limit: f64) -> (f64, f64) {
+    let scale = limit / w.max(h);
+    (((w * scale).round()).clamp(1.0, limit), ((h * scale).round()).clamp(1.0, limit))
+}
+
+fn resize_command(cmd: &mut Command, src: &Path, (w, h): (f64, f64), target: &Path) {
+    cmd.arg("run")
+        .arg(src)
+        .args(["--cmd", "image.imageSize", "--params"])
+        .arg(format!(r#"{{"width":{w},"height":{h}}}"#))
+        .arg("--out")
+        .arg(target);
+}
+
+/// An icon from an image larger than 256 px: PhotoCraft scales it down to 256 on its longer side (proportions kept)
+/// and writes `target`. Asked for after the plain conversion was refused, so a small image is never touched.
+fn shrink_to_icon(spec: &Spec, src: &Path, target: &Path, tmp: &Path) -> Result<(), String> {
+    let Some(size) = image_size(spec, src, tmp)? else {
+        return Err(format!("the image is larger than an icon can be ({ICO_TOO_BIG})"));
+    };
+    let mut cmd = Command::new(&spec.cli);
+    resize_command(&mut cmd, src, fitted(size, 256.0), target);
+    run_command(&mut cmd, tmp)
+}
+
 /// Moves a finished file into `out_dir` as `name`, or `name (2)` if that exists.
 pub fn deliver(file: &Path, out_dir: &Path, name: &str) -> Result<PathBuf, String> {
     fs::create_dir_all(out_dir).map_err(|e| e.to_string())?;
@@ -147,7 +240,73 @@ pub fn deliver(file: &Path, out_dir: &Path, name: &str) -> Result<PathBuf, Strin
         // Another drive: rename cannot cross volumes.
         fs::copy(file, &out).map_err(|e| e.to_string())?;
     }
+    normalize_modes(&out);
     Ok(out)
+}
+
+/// The permissions a new file and a new folder get from this process's umask (`None` off Unix).
+#[cfg(unix)]
+fn new_modes() -> Option<(u32, u32)> {
+    use std::os::unix::fs::PermissionsExt;
+    static MODES: std::sync::OnceLock<Option<(u32, u32)>> = std::sync::OnceLock::new();
+    *MODES.get_or_init(|| {
+        let probe = std::env::temp_dir().join(format!("voidflare_umask_{}", std::process::id()));
+        let _ = fs::remove_file(&probe);
+        let _ = fs::remove_dir(&probe);
+        let file = File::create(&probe).ok().and_then(|_| fs::metadata(&probe).ok()).map(|m| m.permissions().mode() & 0o777);
+        let _ = fs::remove_file(&probe);
+        let dir = fs::create_dir(&probe).ok().and_then(|()| fs::metadata(&probe).ok()).map(|m| m.permissions().mode() & 0o777);
+        let _ = fs::remove_dir(&probe);
+        file.zip(dir)
+    })
+}
+
+/// Some engines write their results private to the user (mode 0600, as a temporary file would be): a result is
+/// handed over with the permissions any file made by the user would have, so the group, a shared folder and a
+/// network share see it as they see the user's other files. A no-op on Windows. Folders and what is in them too.
+fn normalize_modes(path: &Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let Some((file_mode, dir_mode)) = new_modes() else { return };
+        fn apply(p: &Path, file_mode: u32, dir_mode: u32) {
+            let Ok(meta) = fs::symlink_metadata(p) else { return };
+            if meta.is_dir() {
+                let _ = fs::set_permissions(p, fs::Permissions::from_mode(dir_mode));
+                for entry in fs::read_dir(p).into_iter().flatten().flatten() {
+                    apply(&entry.path(), file_mode, dir_mode);
+                }
+            } else if meta.is_file() {
+                let _ = fs::set_permissions(p, fs::Permissions::from_mode(file_mode));
+            }
+        }
+        apply(path, file_mode, dir_mode);
+    }
+    #[cfg(not(unix))]
+    let _ = path;
+}
+
+thread_local! {
+    /// The Cancel switch of the work this thread runs ([`spawn_tasks`], a recipe): an engine running when it is
+    /// pressed is stopped at once, not at the end of its file.
+    static CANCEL: std::cell::RefCell<Option<Arc<AtomicBool>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// What a stopped engine returns: never shown, the caller reports "Cancelled" instead.
+pub const CANCELLED: &str = "\u{1}cancelled";
+
+/// Ties the engines run on this thread to `flag` (see [`CANCEL`]).
+pub fn watch_cancel(flag: &Arc<AtomicBool>) {
+    CANCEL.with(|c| *c.borrow_mut() = Some(Arc::clone(flag)));
+}
+
+/// The Cancel switch tied to this thread, to hand to helper threads (they call [`watch_cancel`] with it).
+pub fn cancel_flag() -> Option<Arc<AtomicBool>> {
+    CANCEL.with(|c| c.borrow().clone())
+}
+
+fn cancel_pressed() -> bool {
+    CANCEL.with(|c| c.borrow().as_ref().is_some_and(|f| f.load(Ordering::Relaxed)))
 }
 
 /// Runs `cmd` with `tmp` as its folder, no console window and a time limit; stdout and stderr go to
@@ -178,6 +337,11 @@ pub fn run_command_for(cmd: &mut Command, tmp: &Path, limit: Duration) -> Result
                 let _ = child.wait();
                 return Err(crate::tf("job.timeout", &[("m", &(limit.as_secs() / 60).to_string())]));
             }
+            None if cancel_pressed() => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(CANCELLED.to_owned());
+            }
             None => std::thread::sleep(Duration::from_millis(20)),
         }
     };
@@ -189,9 +353,13 @@ pub fn run_command_for(cmd: &mut Command, tmp: &Path, limit: Duration) -> Result
         if msg.is_empty() {
             msg = format!("exit code {}", status.code().unwrap_or(-1));
         }
+        // the engines start their messages with "error: ", and the log already says it failed
+        let msg = msg.strip_prefix("error: ").unwrap_or(&msg).to_owned();
         let mut msg: String = msg.chars().take(300).collect();
-        if msg.to_lowercase().contains("password") {
-            msg.push_str(&crate::t("job.password_hint"));
+        // the hint lives in the apps' catalog: the CLI has none, and would print the bare key
+        let hint = crate::t("job.password_hint");
+        if msg.to_lowercase().contains("password") && hint != "job.password_hint" {
+            msg.push_str(&hint);
         }
         return Err(msg);
     }
@@ -218,6 +386,7 @@ pub type Task = Box<dyn FnOnce(&dyn Fn(String)) -> Result<PathBuf, String> + Sen
 /// Runs the items in turn on a new thread, reporting through `tx`. `cancel` stops it between items.
 pub fn spawn_tasks(items: Vec<Item>, tx: mpsc::Sender<Event>, cancel: Arc<AtomicBool>) {
     std::thread::spawn(move || {
+        watch_cancel(&cancel);
         let total = items.len();
         let mut all = Vec::new();
         for (i, item) in items.into_iter().enumerate() {
@@ -229,7 +398,13 @@ pub fn spawn_tasks(items: Vec<Item>, tx: mpsc::Sender<Event>, cancel: Arc<Atomic
             let notify = |text: String| {
                 let _ = tx.send(Event::Note(text));
             };
-            let outcome = Outcome { source: item.source, result: (item.run)(&notify) };
+            let result = (item.run)(&notify);
+            // stopped in the middle: not a failure of the file, and nothing after it runs
+            if cancel.load(Ordering::Relaxed) && result.is_err() {
+                let _ = tx.send(Event::Cancelled);
+                break;
+            }
+            let outcome = Outcome { source: item.source, result };
             all.push(outcome.clone());
             let _ = tx.send(Event::Done { index: i, outcome });
         }
@@ -252,7 +427,7 @@ pub fn spawn_batch(spec: Spec, files: Vec<PathBuf>, dest: Destination, tx: mpsc:
         .map(|src| {
             let label = src.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
             let (spec, out_dir, source) = (spec.clone(), out_dir_for(&dest, &src), src.clone());
-            Item { label, source: src, run: Box::new(move |note| convert_one_noted(&spec, &source, &out_dir, note)) }
+            Item { label, source: src, run: Box::new(move |note| crate::sniff::with_extension(&source, |s| convert_one_noted(&spec, s, &out_dir, note))) }
         })
         .collect();
     spawn_tasks(items, tx, cancel);
@@ -261,6 +436,32 @@ pub fn spawn_batch(spec: Spec, files: Vec<PathBuf>, dest: Destination, tx: mpsc:
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cancel_stops_a_running_engine_at_once() {
+        let flag = Arc::new(AtomicBool::new(false));
+        watch_cancel(&flag);
+        let tmp = scratch_dir().unwrap();
+        // something that would run for half a minute
+        let mut cmd = if cfg!(windows) {
+            let mut c = Command::new("ping");
+            c.args(["-n", "30", "127.0.0.1"]);
+            c
+        } else {
+            let mut c = Command::new("sleep");
+            c.arg("30");
+            c
+        };
+        let f = Arc::clone(&flag);
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            f.store(true, Ordering::Relaxed);
+        });
+        let started = Instant::now();
+        assert_eq!(run_command(&mut cmd, &tmp), Err(CANCELLED.to_owned()));
+        assert!(started.elapsed() < Duration::from_secs(3), "stopped in {:?}", started.elapsed());
+        let _ = fs::remove_dir_all(&tmp);
+    }
 
     #[test]
     fn unique_names() {
@@ -273,6 +474,48 @@ mod tests {
         assert_eq!(unique_path(&a), dir.join("a (2).pdf"));
         fs::write(dir.join("a (2).pdf"), b"x").unwrap();
         assert_eq!(unique_path(&a), dir.join("a (3).pdf"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_private_result_is_handed_over_with_the_users_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("vf_modes_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("in")).unwrap();
+        let made = dir.join("in").join("made.pdf");
+        fs::write(&made, b"x").unwrap();
+        fs::set_permissions(&made, fs::Permissions::from_mode(0o600)).unwrap();
+        let out = deliver(&made, &dir.join("out"), "made.pdf").unwrap();
+        let (file_mode, _) = new_modes().unwrap();
+        assert_eq!(fs::metadata(&out).unwrap().permissions().mode() & 0o777, file_mode);
+        assert_ne!(file_mode, 0o600, "the test needs a umask that lets the group read");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_name_at_the_limit_still_gets_its_number() {
+        // 251 letters and ".txt" make 255 bytes; its PDF twin needs " (2)" on top of that
+        let stem = "M".repeat(251);
+        assert_eq!(fitted_name(&stem, ".epub").len(), 255, "a longer extension cuts the stem, not the extension");
+        assert!(fitted_name(&stem, ".epub").ends_with(".epub"));
+        let two = fitted_name(&stem, " (2).pdf");
+        assert_eq!(two.len(), 255);
+        assert!(two.ends_with(" (2).pdf"));
+        // never in the middle of a character: 100 times "\u{e8}" is 200 bytes, "\u{4e2d}" is 3 bytes each
+        let accents = "\u{e8}".repeat(130);
+        let cut = fitted_name(&accents, " (10).docx");
+        assert!(cut.len() <= 255 && cut.ends_with(" (10).docx"));
+        assert!(cut.starts_with('\u{e8}'));
+        let dir = std::env::temp_dir().join(format!("vf_long_names_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let long = dir.join(format!("{}.pdf", "M".repeat(251)));
+        fs::write(&long, b"x").unwrap();
+        let next = unique_path(&long);
+        fs::write(&next, b"x").expect("the second name is one the file system takes");
+        assert_ne!(next, long);
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -310,6 +553,34 @@ mod tests {
         assert_eq!(flat.len(), 2);
         let deep = collect(&[dir.clone()], &["docx", "doc", "rtf"], true);
         assert_eq!(deep.len(), 3);
+        let _ = fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod max_side_tests {
+    use super::*;
+
+    #[test]
+    fn the_limit_is_taken_out_of_the_engine_arguments() {
+        let args: Vec<String> = ["--quality", "80", MAX_SIDE, "100"].map(str::to_owned).to_vec();
+        assert_eq!(split_max_side(&args), (vec!["--quality".to_owned(), "80".to_owned()], Some(100)));
+        assert_eq!(split_max_side(&args[..2]), (args[..2].to_vec(), None));
+    }
+
+    #[test]
+    fn real_engine_resizes_only_what_is_larger() {
+        let Some(cli) = crate::engine::PHOTOCRAFT.find() else { return };
+        let dir = scratch_dir().unwrap();
+        let src = dir.join("wide.png");
+        let mut make = Command::new(&cli);
+        make.arg("run").args(["--new", r#"{"width":600,"height":300}"#, "--out"]).arg(&src);
+        run_command(&mut make, &dir).expect("a picture to shrink");
+        let spec = |limit: &str| Spec { cli: cli.clone(), out_ext: "jpg".into(), extra_args: ["--quality", "80", MAX_SIDE, limit].map(str::to_owned).to_vec(), env: vec![] };
+        let small = convert_one(&spec("200"), &src, &dir.join("a")).expect("shrunk");
+        assert_eq!(image_size(&spec("200"), &small, &dir).unwrap(), Some((200.0, 100.0)));
+        let same = convert_one(&spec("1000"), &src, &dir.join("b")).expect("untouched");
+        assert_eq!(image_size(&spec("1000"), &same, &dir).unwrap(), Some((600.0, 300.0)));
         let _ = fs::remove_dir_all(&dir);
     }
 }

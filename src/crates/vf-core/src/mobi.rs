@@ -236,7 +236,7 @@ pub fn read_mobi(data: &[u8]) -> Result<Book, String> {
             continue;
         }
         let title = chapter_name(&toks).unwrap_or_else(|| format!("Chapter {}", book.chapters.len() + 1));
-        book.chapters.push(Chapter { title, body });
+        book.chapters.push(Chapter { title, body, drawing: None });
     }
     book.images = images.list;
     if book.chapters.is_empty() {

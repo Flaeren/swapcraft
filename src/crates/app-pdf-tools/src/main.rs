@@ -16,7 +16,7 @@ use vf_core::pdf::{self, Export, Pass, SplitBy};
 use vf_core::{t, tf};
 use vf_ui::shell::{self, SHELL_CATALOG};
 use vf_ui::theme::{self, Tokens};
-use vf_ui::widgets::{self, Kind, PAD, button, mono, section};
+use vf_ui::widgets::{self, Kind, PAD, button, section};
 
 const CATALOG: &str = include_str!("../assets/strings.tsv");
 const ICON_256: &[u8] = include_bytes!("../assets/icon_256.rgba");
@@ -45,6 +45,11 @@ impl Mode {
             Mode::Shrink => "shrink",
         }
     }
+}
+
+/// A format as the menu names it: only "Text" is a word, the rest are names.
+fn format_name(label: &str) -> String {
+    if label == "Text (.txt)" { vf_core::routes::shown_label(label) } else { label.to_owned() }
 }
 
 /// The formats "convert" offers, by label.
@@ -230,9 +235,9 @@ impl PdfTools {
             Mode::Convert => {
                 ui.horizontal(|ui| {
                     ui.label(t("app.format"));
-                    egui::ComboBox::from_id_salt("format").selected_text(FORMATS[self.format].0).show_ui(ui, |ui| {
+                    egui::ComboBox::from_id_salt("format").selected_text(format_name(FORMATS[self.format].0)).show_ui(ui, |ui| {
                         for (i, (label, _)) in FORMATS.iter().enumerate() {
-                            ui.selectable_value(&mut self.format, i, *label);
+                            ui.selectable_value(&mut self.format, i, format_name(label));
                         }
                     });
                     if FORMATS[self.format].1 {
@@ -285,7 +290,7 @@ impl PdfTools {
         ui.add_space(14.0);
         ui.horizontal_wrapped(|ui| {
             for mode in Mode::ALL {
-                let label = RichText::new(t(&format!("app.mode.{}", mode.key())).to_uppercase()).font(mono(11.5));
+                let label = RichText::new(t(&format!("app.mode.{}", mode.key()))).font(egui::FontId::proportional(13.0));
                 if ui.selectable_label(self.mode == mode, label).clicked() {
                     self.mode = mode;
                 }
@@ -301,12 +306,17 @@ impl PdfTools {
             if button(ui, &t("ui.add_files")).clicked()
                 && let Some(picked) = rfd::FileDialog::new().set_title(t("app.pick_files")).add_filter(t("app.filetype"), &["pdf"]).pick_files()
             {
+                let before = self.files.len();
                 self.add(&picked);
+                // picked with the dialog and refused all the same: say so, as for a drop
+                shell::drop_feedback(&picked, before, self.files.len(), &mut self.notice);
             }
             if button(ui, &t("ui.add_folder")).clicked()
                 && let Some(dir) = rfd::FileDialog::new().set_title(t("app.pick_folder")).pick_folder()
             {
-                self.add(&[dir]);
+                let before = self.files.len();
+                self.add(std::slice::from_ref(&dir));
+                shell::drop_feedback(&[dir], before, self.files.len(), &mut self.notice);
             }
             if button(ui, &t("ui.remove")).clicked() {
                 widgets::remove_selected(&mut self.files, &mut self.selected);
@@ -325,7 +335,7 @@ impl PdfTools {
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let key = if self.files.len() == 1 { "ui.count_one" } else { "ui.count_many" };
-                ui.label(RichText::new(tf(key, &[("n", &self.files.len().to_string())]).to_uppercase()).font(mono(11.0)).color(tk.faint));
+                ui.label(RichText::new(tf(key, &[("n", &self.files.len().to_string())])).font(egui::FontId::proportional(12.5)).color(tk.muted));
             });
         });
 
@@ -333,29 +343,39 @@ impl PdfTools {
         self.options(ui, tk);
         shell::destination(ui, tk, &mut self.beside, &mut self.out_dir);
 
-        ui.add_space(20.0);
+        ui.add_space(PAD);
+    }
+
+    /// The Convert button, the progress and the log: in a bar along the bottom of the window, always in view
+    /// whatever the height of the screen (on a 1280x800 laptop they used to sit below the fold).
+    fn actions(&mut self, ui: &mut egui::Ui, tk: &Tokens) {
+        // the log above, the buttons always at the bottom: they must not move when a run starts and the log
+        // appears (a click aimed at Cancel would land on nothing)
+        if !self.log.is_empty() || self.running {
+            widgets::log_view(ui, tk, &self.log);
+            ui.add_space(10.0);
+        }
+        widgets::progress(ui, self.progress.0, self.progress.1);
+        ui.add_space(10.0);
         ui.horizontal(|ui| {
             let go = t(&format!("app.go.{}", self.mode.key()));
             if widgets::primary(ui, tk, &go, !self.running && self.cli.is_some()).clicked() {
                 self.start();
             }
-            if ui.add_enabled(self.running, egui::Button::new(RichText::new(t("ui.cancel").to_uppercase()).font(mono(11.5)))).clicked() {
+            if ui.add_enabled(self.running, egui::Button::new(RichText::new(t("ui.cancel")).font(egui::FontId::proportional(13.0)))).clicked() {
                 self.cancel.store(true, Ordering::Relaxed);
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.checkbox(&mut self.open_when_done, t("ui.open_when_done"));
             });
         });
-        ui.add_space(14.0);
-        widgets::progress(ui, self.progress.0, self.progress.1);
-        ui.add_space(10.0);
-        widgets::log_view(ui, tk, &self.log);
-        ui.add_space(PAD);
     }
 }
 
 impl eframe::App for PdfTools {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        vf_ui::shell::frame_drawn();
+        vf_ui::shell::fit_to_screen(ui.ctx());
         let ctx = ui.ctx().clone();
         let tk = Tokens::get(&ctx);
         self.poll();
@@ -370,6 +390,11 @@ impl eframe::App for PdfTools {
         }
         egui::CentralPanel::default().frame(egui::Frame::new().fill(tk.bg)).show(ui, |ui| {
             widgets::header(ui, &tk, &self.icon, "PDF Tools");
+            egui::Panel::bottom("actions")
+                .resizable(false)
+                .show_separator_line(true)
+                .frame(egui::Frame::new().fill(tk.bg).inner_margin(egui::Margin { left: PAD as i8, right: PAD as i8, top: 14, bottom: 16 }))
+                .show(ui, |ui| self.actions(ui, &tk));
             egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                 egui::Frame::new().inner_margin(egui::Margin::symmetric(PAD as i8, 0)).show(ui, |ui| self.body(ui, &tk));
             });
