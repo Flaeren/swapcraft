@@ -5,3 +5,5 @@
 *.rgba binary
 *.png binary
 *.ico binary
+# signed fixture: a line-ending change would break the signature
+src/crates/vf-core/tests/update_key.* binary

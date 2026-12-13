@@ -274,6 +274,21 @@ jobs:
           cd release && LC_ALL=C ls -1 | grep -v '^SHA256SUMS.txt$' | xargs sha256sum > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
+      # The hub installs nothing from a release whose list of checksums is not signed, so without the secret there is
+      # no release at all. The signature is checked against the public key built into the programs.
+      - name: Sign SHA256SUMS.txt
+        env:
+          SWAPCRAFT_UPDATE_KEY: ${{ secrets.SWAPCRAFT_UPDATE_KEY }}
+        run: |
+          [ -n "$SWAPCRAFT_UPDATE_KEY" ] || { echo "The SWAPCRAFT_UPDATE_KEY secret is not set: nothing is published." >&2; exit 1; }
+          umask 077
+          key=$(mktemp)
+          trap 'rm -f "$key"' EXIT
+          printf '%s\n' "$SWAPCRAFT_UPDATE_KEY" > "$key"
+          openssl pkeyutl -sign -rawin -inkey "$key" -in release/SHA256SUMS.txt -out release/SHA256SUMS.txt.sig
+          openssl pkeyutl -verify -rawin -pubin -inkey src/crates/vf-core/assets/update-key.pub.pem \
+            -in release/SHA256SUMS.txt -sigfile release/SHA256SUMS.txt.sig
+
       - name: Release notes from the changelog
         run: |
           version="${GITHUB_REF_NAME#v}"

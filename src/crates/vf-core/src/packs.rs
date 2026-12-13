@@ -165,7 +165,12 @@ pub fn fetch_manifest(release: &Release) -> Result<Manifest, String> {
     if hex(Sha256::digest(body.as_bytes()).as_slice()) != expected {
         return Err("The pack list does not match its published checksum, so it was ignored.".to_owned());
     }
-    parse_manifest(&body)
+    let manifest = parse_manifest(&body)?;
+    // signed, but for another release: an old one offered as new
+    if manifest.version != release.version {
+        return Err(format!("The pack list is for version {}, not {}, so it was ignored.", manifest.version, release.version));
+    }
+    Ok(manifest)
 }
 
 fn hex(bytes: &[u8]) -> String {

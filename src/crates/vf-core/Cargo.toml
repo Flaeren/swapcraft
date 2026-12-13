@@ -13,6 +13,8 @@ serde_json = { version = "1.0.154", features = ["preserve_order"] }
 # Update check against the GitHub Releases of the project: plain HTTPS GET, no telemetry.
 ureq = { version = "3.5.0", default-features = false, features = ["rustls"] }
 sha2 = "0.11.1"
+# Verifies the Ed25519 signature of a release's checksums (already built for the TLS of ureq).
+ring = "0.17.14"
 zip = { version = "9.2.1", default-features = false, features = ["deflate"] }
 # Reads the OLE containers (`.bin`) that Word uses for embedded objects.
 cfb = "0.16.0"

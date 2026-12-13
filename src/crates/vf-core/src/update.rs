@@ -1,8 +1,10 @@
 //! Looking for a newer voidflare on the project's GitHub Releases, and downloading it with its checksum
-//! verified. Nothing here runs by itself: the hub calls it only when the user asks, and nothing is sent
+//! verified. The list of checksums is only believed with a valid signature from the project's key (see
+//! [`verify_signature`]); there is no way to skip that. Nothing here runs by itself: the hub calls it only when the user asks, and nothing is sent
 //! beyond the plain HTTPS requests below (no identifier, no telemetry).
 //!
-//! A release is expected to carry the portable ZIP and a `SHA256SUMS.txt` (lines `<hash>  <file name>`).
+//! A release is expected to carry the portable ZIP, a `SHA256SUMS.txt` (lines `<hash>  <file name>`) and its
+//! `SHA256SUMS.txt.sig`.
 
 use std::fs;
 use std::io::{Read, Write};
@@ -15,6 +17,11 @@ use sha2::{Digest, Sha256};
 
 pub const REPO: &str = "Flaeren/swapcraft";
 const SUMS_NAME: &str = "SHA256SUMS.txt";
+/// The raw 64-byte Ed25519 signature of [`SUMS_NAME`], written by the release workflow.
+const SIG_NAME: &str = "SHA256SUMS.txt.sig";
+/// The public half of the key releases are signed with. The private half is a secret of the release workflow.
+#[cfg_attr(test, allow(dead_code))]
+const UPDATE_KEY_PEM: &str = include_str!("../assets/update-key.pub.pem");
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Asset {
@@ -186,6 +193,35 @@ pub fn checksum_for(sums: &str, file: &str) -> Option<String> {
     })
 }
 
+/// The 32 bytes of an Ed25519 public key in a PEM file: the DER inside ends with them.
+fn public_key(pem: &str) -> Option<Vec<u8>> {
+    use base64::Engine as _;
+    let text: String = pem.lines().map(str::trim).filter(|l| !l.starts_with("-----")).collect();
+    let der = base64::engine::general_purpose::STANDARD.decode(text).ok()?;
+    (der.len() == 44).then(|| der[12..].to_vec())
+}
+
+/// The key a release must be signed with. The tests sign with a key of their own.
+fn update_key() -> Option<Vec<u8>> {
+    #[cfg(test)]
+    {
+        use ring::signature::KeyPair as _;
+        Some(tests::test_key().public_key().as_ref().to_vec())
+    }
+    #[cfg(not(test))]
+    {
+        public_key(UPDATE_KEY_PEM)
+    }
+}
+
+/// Refuses `data` unless `signature` is the project's Ed25519 signature of exactly those bytes.
+pub fn verify_signature(data: &[u8], signature: &[u8]) -> Result<(), String> {
+    let key = update_key().ok_or("This copy of SwapCraft has no usable update key.")?;
+    ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, key)
+        .verify(data, signature)
+        .map_err(|_| "The release signature does not match, so nothing was installed.".to_owned())
+}
+
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
@@ -194,6 +230,11 @@ fn hex(bytes: &[u8]) -> String {
 /// final name. A file that does not match is deleted. `progress` gets (bytes so far, total).
 pub fn download_verified(release: &Release, dest_dir: &Path, progress: &dyn Fn(u64, u64), cancel: &AtomicBool) -> Result<PathBuf, String> {
     let zip = release.update_zip().ok_or("This release has no ZIP to download.")?;
+    // The signature covers the file names, not the release's tag: the version in the name ties the two, so an old
+    // signed release cannot be served again as a newer one.
+    if !zip.name.contains(&format!("-{}-", release.version)) {
+        return Err(format!("{} does not belong to version {}, so nothing was installed.", zip.name, release.version));
+    }
     let sums_text = sums_text(release)?;
     let expected = checksum_for(&sums_text, &zip.name).ok_or_else(|| format!("{SUMS_NAME} does not list {}.", zip.name))?;
     fetch_verified(zip, &expected, dest_dir, progress, cancel)
@@ -404,10 +445,27 @@ pub fn cleanup_after_update() {
     }
 }
 
-/// The text of the release's `SHA256SUMS.txt`.
+/// The text of the release's `SHA256SUMS.txt`, only if its signature is good. Every download is checked against a
+/// hash from this text, so this is the one door everything goes through.
 pub fn sums_text(release: &Release) -> Result<String, String> {
     let sums = release.sums.as_ref().ok_or("This release has no checksum file, so it cannot be verified.")?;
-    fetch_text(&sums.url)
+    let signature = release.find_asset(SIG_NAME).ok_or("This release is not signed, so nothing was installed.")?;
+    let body = fetch_text(&sums.url)?;
+    verify_signature(body.as_bytes(), &fetch_bytes(&signature.url)?)?;
+    Ok(body)
+}
+
+fn fetch_bytes(url: &str) -> Result<Vec<u8>, String> {
+    ureq::get(url)
+        .header("User-Agent", user_agent())
+        .config()
+        .timeout_global(Some(Duration::from_secs(30)))
+        .build()
+        .call()
+        .map_err(http_error)?
+        .body_mut()
+        .read_to_vec()
+        .map_err(http_error)
 }
 
 /// A small text file (the checksums, the pack manifest) by plain HTTPS GET.
@@ -501,6 +559,40 @@ pub fn fetch_verified(zip: &Asset, expected: &str, dest_dir: &Path, progress: &d
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    pub(super) fn test_key() -> ring::signature::Ed25519KeyPair {
+        ring::signature::Ed25519KeyPair::from_seed_unchecked(&[7; 32]).unwrap()
+    }
+
+    #[test]
+    fn only_the_right_signature_of_the_right_bytes_is_accepted() {
+        let sums = b"abc  swapcraft-hub-9.9.9-windows.zip\n";
+        let good = test_key().sign(sums);
+        assert!(verify_signature(sums, good.as_ref()).is_ok());
+        assert!(verify_signature(b"abd  swapcraft-hub-9.9.9-windows.zip\n", good.as_ref()).is_err(), "changed list");
+        assert!(verify_signature(sums, &[0; 64]).is_err());
+        assert!(verify_signature(sums, b"").is_err(), "empty signature");
+        let other = ring::signature::Ed25519KeyPair::from_seed_unchecked(&[8; 32]).unwrap();
+        assert!(verify_signature(sums, other.sign(sums).as_ref()).is_err(), "somebody else's key");
+    }
+
+    #[test]
+    fn the_built_in_update_key_is_readable() {
+        assert_eq!(public_key(UPDATE_KEY_PEM).map(|k| k.len()), Some(32));
+    }
+
+    #[test]
+    fn a_release_without_a_signature_is_refused() {
+        let release = Release {
+            version: "9.9.9".into(),
+            page: String::new(),
+            notes: String::new(),
+            zip: None,
+            sums: Some(Asset { name: SUMS_NAME.into(), url: "http://127.0.0.1:9/never".into(), size: 0 }),
+            assets: Vec::new(),
+        };
+        assert!(sums_text(&release).unwrap_err().contains("not signed"));
+    }
 
     #[cfg(windows)]
     const SAMPLE: &str = r#"{
@@ -621,17 +713,21 @@ mod tests {
         let dir = PathBuf::from(std::env::var("VF_UPDATE_DIR").expect("VF_UPDATE_DIR"));
         let base = "http://127.0.0.1:8765";
         let bytes: Vec<u8> = (0..3_000_000u32).map(|i| (i.wrapping_mul(2654435761) >> 24) as u8).collect();
-        fs::write(dir.join("fake.zip"), &bytes).unwrap();
+        fs::write(dir.join("fake-9.9.9-x.zip"), &bytes).unwrap();
         let good = hex(Sha256::digest(&bytes).as_slice());
-        fs::write(dir.join("SHA256SUMS.txt"), format!("{good}  fake.zip\n")).unwrap();
-        fs::write(dir.join("SUMS-BAD.txt"), format!("{}  fake.zip\n", "0".repeat(64))).unwrap();
+        let right = format!("{good}  fake-9.9.9-x.zip\n");
+        let wrong = format!("{}  fake-9.9.9-x.zip\n", "0".repeat(64));
+        for (name, text) in [("SHA256SUMS.txt", &right), ("SUMS-BAD.txt", &wrong)] {
+            fs::write(dir.join(name), text).unwrap();
+            fs::write(dir.join(format!("{name}.sig")), test_key().sign(text.as_bytes())).unwrap();
+        }
         let release = |sums: &str| Release {
             version: "9.9.9".into(),
             page: String::new(),
             notes: String::new(),
-            zip: Some(Asset { name: "fake.zip".into(), url: format!("{base}/fake.zip"), size: bytes.len() as u64 }),
+            zip: Some(Asset { name: "fake-9.9.9-x.zip".into(), url: format!("{base}/fake-9.9.9-x.zip"), size: bytes.len() as u64 }),
             sums: Some(Asset { name: "SHA256SUMS.txt".into(), url: format!("{base}/{sums}"), size: 0 }),
-            assets: Vec::new(),
+            assets: vec![Asset { name: SIG_NAME.into(), url: format!("{base}/{sums}.sig"), size: 64 }],
         };
         let out = dir.join("downloads");
         let seen = std::cell::Cell::new(0u64);
@@ -640,12 +736,12 @@ mod tests {
         let saved = download_verified(&release("SHA256SUMS.txt"), &out, &|done, _| seen.set(done), &cancel).expect("a matching file is accepted");
         assert_eq!(fs::read(&saved).unwrap(), bytes);
         assert_eq!(seen.get(), bytes.len() as u64);
-        assert!(!out.join("fake.zip.part").exists());
+        assert!(!out.join("fake-9.9.9-x.zip.part").exists());
 
         fs::remove_file(&saved).unwrap();
         let err = download_verified(&release("SUMS-BAD.txt"), &out, &|_, _| {}, &cancel).unwrap_err();
         assert!(err.contains("does not match"), "{err}");
-        assert!(!out.join("fake.zip").exists() && !out.join("fake.zip.part").exists(), "nothing is left behind");
+        assert!(!out.join("fake-9.9.9-x.zip").exists() && !out.join("fake-9.9.9-x.zip.part").exists(), "nothing is left behind");
     }
 
     /// Against the real GitHub release (about 210 MB): `cargo test --release -p vf-core real_release -- --ignored --nocapture`.
@@ -863,30 +959,46 @@ mod tests {
         let name = "voidflare-hub-0.3.0-windows.zip";
         let good = format!("{}  {name}\n", hex(Sha256::digest(&zip_bytes).as_slice()));
         let bad = format!("{}  {name}\n", "0".repeat(64));
+        let sign = |text: &str| test_key().sign(text.as_bytes()).as_ref().to_vec();
         let base = serve(vec![
             (format!("/{name}"), zip_bytes.clone()),
+            ("/good.sig".into(), sign(&good)),
+            ("/bad.sig".into(), sign(&bad)),
+            // a good list with a signature that is not ours
+            ("/forged.sig".into(), vec![0; 64]),
             ("/good.txt".into(), good.into_bytes()),
             ("/bad.txt".into(), bad.into_bytes()),
         ]);
-        let release = |sums: &str| Release {
+        let signed = |sums: &str, sig: &str| Release {
             version: "0.3.0".into(),
             page: String::new(),
             notes: String::new(),
             zip: None,
-            sums: Some(Asset { name: "SHA256SUMS.txt".into(), url: format!("{base}/{sums}"), size: 0 }),
-            assets: vec![Asset { name: name.into(), url: format!("{base}/{name}"), size: zip_bytes.len() as u64 }],
+            sums: Some(Asset { name: "SHA256SUMS.txt".into(), url: format!("{base}/{sums}.txt"), size: 0 }),
+            assets: vec![
+                Asset { name: name.into(), url: format!("{base}/{name}"), size: zip_bytes.len() as u64 },
+                Asset { name: SIG_NAME.into(), url: format!("{base}/{sig}.sig"), size: 64 },
+            ],
         };
+        let release = |sums: &str| signed(sums, sums);
         let cancel = AtomicBool::new(false);
 
+        // a forged signature, and an old signed release offered as a newer one: refused before any download
+        let err = install_hub_at(&exe, &signed("good", "forged"), &|_, _| {}, &cancel).unwrap_err();
+        assert!(err.contains("signature"), "{err}");
+        let replayed = Release { version: "9.0.0".into(), ..release("good") };
+        assert!(install_hub_at(&exe, &replayed, &|_, _| {}, &cancel).unwrap_err().contains("does not belong"));
+        assert_eq!(fs::read(&exe).unwrap(), b"MZ-hub-0.2.0");
+
         // a checksum that does not match: nothing changes, nothing is left behind
-        let err = install_hub_at(&exe, &release("bad.txt"), &|_, _| {}, &cancel).unwrap_err();
+        let err = install_hub_at(&exe, &release("bad"), &|_, _| {}, &cancel).unwrap_err();
         assert!(err.contains("does not match"), "{err}");
         assert_eq!(fs::read(&exe).unwrap(), b"MZ-hub-0.2.0");
         assert!(!root.join(STAGING).exists() && !root.join("voidflare.old.exe").exists());
 
         // the right one: the hub is replaced, the old one parked, the app and the staging folder untouched/gone
         let seen = std::cell::Cell::new(0u64);
-        let back = install_hub_at(&exe, &release("good.txt"), &|d, _| seen.set(d), &cancel).expect("the update installs");
+        let back = install_hub_at(&exe, &release("good"), &|d, _| seen.set(d), &cancel).expect("the update installs");
         assert_eq!(back, exe);
         assert_eq!(seen.get(), zip_bytes.len() as u64, "progress reached the end");
         assert_eq!(fs::read(&exe).unwrap(), b"MZ-hub-0.3.0");
