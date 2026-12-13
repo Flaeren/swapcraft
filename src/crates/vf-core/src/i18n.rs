@@ -85,7 +85,7 @@ pub fn init(catalogs: &[&str]) {
     for text in catalogs {
         add_catalog(&mut s.rows, text);
     }
-    let env = std::env::var("VOIDFLARE_LANG").ok();
+    let env = crate::platform::env_var("LANG").and_then(|v| v.into_string().ok());
     let saved = remembered_path().and_then(|p| std::fs::read_to_string(p).ok());
     s.lang = choose(env.as_deref(), saved.as_deref());
 }

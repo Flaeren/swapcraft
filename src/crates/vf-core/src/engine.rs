@@ -44,7 +44,7 @@ impl Engine {
     /// installed engine in Program Files, then in `%LOCALAPPDATA%\Programs\ArtCraft`.
     pub fn find(&self) -> Option<PathBuf> {
         let mut candidates: Vec<PathBuf> = Vec::new();
-        if let Some(p) = std::env::var_os(self.env) {
+        if let Some(p) = self.env.strip_prefix("VOIDFLARE_").and_then(crate::platform::env_var) {
             candidates.push(PathBuf::from(p));
         }
         // the command line and the drop bar run from `bin\`: their engines are found from the folder above

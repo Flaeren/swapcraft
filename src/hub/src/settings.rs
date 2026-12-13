@@ -124,7 +124,7 @@ impl Settings {
         let dir = data_dir();
         let mut steps = plan(shortcuts::SUPPORTED, dir.as_deref().is_some_and(welcome_done_in), dir.as_deref().is_some_and(drag_step_done_in), drag_possible());
         // test hook, like VOIDFLARE_HUB_TAB=settings: VOIDFLARE_HUB_TAB=welcome asks every question again
-        if std::env::var("VOIDFLARE_HUB_TAB").is_ok_and(|v| v == "welcome") {
+        if vf_core::platform::env_var("HUB_TAB").is_some_and(|v| v == "welcome") {
             steps = plan(shortcuts::SUPPORTED, false, false, drag_possible());
         }
         let welcome = data_dir().is_some() && !steps.is_empty();

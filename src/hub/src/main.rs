@@ -263,7 +263,7 @@ impl Hub {
         }
         let mut hub = Self::build(ctx);
         // test hook, like VOIDFLARE_HUB_TAB=settings: VOIDFLARE_HUB_TAB=renamed shows the notice
-        hub.renamed_notice = renamed || std::env::var("VOIDFLARE_HUB_TAB").is_ok_and(|v| v == "renamed");
+        hub.renamed_notice = renamed || vf_core::platform::env_var("HUB_TAB").is_some_and(|v| v == "renamed");
         // Reading the pack list is part of the update check: only when that check is on, or when the user clicks.
         if hub.auto_on {
             hub.check_updates(ctx, true);
@@ -288,7 +288,7 @@ impl Hub {
             queue: Vec::new(),
             at_once: update::at_once(),
             failed: Vec::new(),
-            install_all_test: std::env::var("VOIDFLARE_HUB_TAB").is_ok_and(|v| v == "installall").then_some(true),
+            install_all_test: vf_core::platform::env_var("HUB_TAB").is_some_and(|v| v == "installall").then_some(true),
             notes: Vec::new(),
             installed: vec![None; APPS.len()],
             status: vec![None; APPS.len()],
@@ -316,13 +316,13 @@ impl Hub {
             // test hook, like VOIDFLARE_RELEASES_URL: VOIDFLARE_HUB_TAB=settings starts with the settings open
             settings: {
                 let mut s = settings::Settings::new();
-                if std::env::var("VOIDFLARE_HUB_TAB").is_ok_and(|v| v == "settings") {
+                if vf_core::platform::env_var("HUB_TAB").is_some_and(|v| v == "settings") {
                     s.open();
                 }
                 s
             },
             // test hook, like VOIDFLARE_RELEASES_URL: start on the RECIPES tab
-            tab: if std::env::var("VOIDFLARE_HUB_TAB").is_ok_and(|v| v == "recipes") { Tab::Recipes } else { Tab::Apps },
+            tab: if vf_core::platform::env_var("HUB_TAB").is_some_and(|v| v == "recipes") { Tab::Recipes } else { Tab::Apps },
             recipes: recipes::RecipesTab::default(),
             renamed_notice: false,
         }
@@ -1368,7 +1368,7 @@ impl Hub {
         let ready = self.found[i].is_some();
         let resp = ui.interact(rect, ui.scope_id().with(("card", app.id)), if ready { Sense::click() } else { Sense::hover() });
         // test hook, like VOIDFLARE_HUB_TAB: VOIDFLARE_HUB_HOVER=<app id> draws that card as if the pointer were on it
-        let forced = std::env::var("VOIDFLARE_HUB_HOVER").is_ok_and(|v| v == app.id);
+        let forced = vf_core::platform::env_var("HUB_HOVER").is_some_and(|v| v == app.id);
         let hovered = resp.hovered() || ui.rect_contains_pointer(rect) || forced;
         if ready && resp.hovered() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -2056,7 +2056,7 @@ fn main() -> eframe::Result {
     // Files dragged onto the program, or sent to it with "Open with".
     let args: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).filter(|p| p.exists()).collect();
     // A hub is already open: it takes the files and comes to the front, and this start ends here.
-    if std::env::var_os("VOIDFLARE_MULTI").is_none() && single::hand_over(&args) {
+    if vf_core::platform::env_var("MULTI").is_none() && single::hand_over(&args) {
         return Ok(());
     }
     let options = eframe::NativeOptions {

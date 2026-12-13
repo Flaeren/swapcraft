@@ -101,9 +101,17 @@ pub fn ext_of(p: &Path) -> String {
     p.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default()
 }
 
-/// `%APPDATA%\voidflare\dragmenu.tsv`
+/// SwapCraft's settings folder inside `base` (`%APPDATA%`, `~/.config`...): `swapcraft`, unless this PC already has
+/// the `voidflare` folder from before the rename and no new one. Then the old one stays in use, so nothing has to be
+/// moved, and programs and drag-and-drop handlers from before the rename keep reading the same files.
+pub fn settings_dir(base: &Path) -> PathBuf {
+    let (new, old) = (base.join("swapcraft"), base.join("voidflare"));
+    if !new.is_dir() && old.is_dir() { old } else { new }
+}
+
+/// `dragmenu.tsv` in the settings folder of `%APPDATA%`.
 pub fn path() -> Option<PathBuf> {
-    std::env::var_os("APPDATA").map(|d| PathBuf::from(d).join("voidflare").join(FILE_NAME))
+    std::env::var_os("APPDATA").map(|d| settings_dir(Path::new(&d)).join(FILE_NAME))
 }
 
 #[cfg(test)]

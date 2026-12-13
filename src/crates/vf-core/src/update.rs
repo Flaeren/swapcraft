@@ -67,7 +67,7 @@ fn settings_file() -> Option<PathBuf> {
 /// Whether the hub looks for a newer release by itself when it starts. On unless the user turned it off
 /// (the file holds `off`) or `VOIDFLARE_NO_UPDATE_CHECK` is set.
 pub fn auto_enabled() -> bool {
-    if std::env::var_os("VOIDFLARE_NO_UPDATE_CHECK").is_some() {
+    if crate::platform::env_var("NO_UPDATE_CHECK").is_some() {
         return false;
     }
     settings_file().and_then(|p| fs::read_to_string(p).ok()).is_none_or(|s| s.trim() != "off")
@@ -170,7 +170,7 @@ fn http_error(e: ureq::Error) -> String {
 pub fn latest() -> Result<Release, String> {
     // `VOIDFLARE_RELEASES_URL` points the check at another URL that answers like the GitHub API (a local test
     // server). Only the user who starts the program can set it, so it adds no trust that they did not already have.
-    let url = std::env::var("VOIDFLARE_RELEASES_URL").unwrap_or_else(|_| format!("https://api.github.com/repos/{REPO}/releases/latest"));
+    let url = crate::platform::env_var("RELEASES_URL").and_then(|v| v.into_string().ok()).unwrap_or_else(|| format!("https://api.github.com/repos/{REPO}/releases/latest"));
     let body = ureq::get(&url)
         .header("User-Agent", user_agent())
         .header("Accept", "application/vnd.github+json")

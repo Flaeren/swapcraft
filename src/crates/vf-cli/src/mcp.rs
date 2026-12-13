@@ -1,5 +1,5 @@
 //! `swapcraft-cli mcp`: a Model Context Protocol server on stdin/stdout, so an LLM can use every
-//! voidflare tool without a window. Newline-delimited JSON-RPC 2.0, protocol revision 2025-06-18 (older
+//! SwapCraft tool without a window. Newline-delimited JSON-RPC 2.0, protocol revision 2025-06-18 (older
 //! clients are answered with the revision they asked for when we know it).
 //!
 //! Safety: a model must not be able to read or write the whole disk. Every path it passes is resolved
@@ -93,23 +93,23 @@ fn tools() -> Vec<Value> {
     let out_dir = json!({ "type": "string", "description": "Folder for the result. Default: next to the source file." });
     vec![
         tool(
-            "voidflare_formats",
-            "List every file type voidflare can convert and what each can become (the 'to' ids to pass to voidflare_convert). Call this first when unsure.",
+            "swapcraft_formats",
+            "List every file type SwapCraft can convert and what each can become (the 'to' ids to pass to swapcraft_convert). Call this first when unsure.",
             json!({}),
             &[],
         ),
         tool(
-            "voidflare_convert",
+            "swapcraft_convert",
             "Convert one file offline (documents, spreadsheets, slides, PDF, DWG drawings and more). Returns the path of the new file. Never overwrites: an existing name gets ' (2)'.",
             json!({
                 "path": { "type": "string", "description": "Absolute path of the file to convert." },
-                "to": { "type": "string", "description": "Target id from voidflare_formats, e.g. 'pdf', 'docx', 'png', 'pdf-sheets' (DWG sheets merged), 'pdf-whole' (DWG whole drawing)." },
+                "to": { "type": "string", "description": "Target id from swapcraft_formats, e.g. 'pdf', 'docx', 'png', 'pdf-sheets' (DWG sheets merged), 'pdf-whole' (DWG whole drawing)." },
                 "out_dir": out_dir
             }),
             &["path", "to"],
         ),
         tool(
-            "voidflare_pdf_merge",
+            "swapcraft_pdf_merge",
             "Join two or more PDF files, in the order given, into one PDF.",
             json!({
                 "paths": { "type": "array", "items": { "type": "string" }, "description": "Absolute paths of the PDFs, in order." },
@@ -119,7 +119,7 @@ fn tools() -> Vec<Value> {
             &["paths"],
         ),
         tool(
-            "voidflare_pdf_split",
+            "swapcraft_pdf_split",
             "Cut a PDF into parts: a new file every N pages ('every') or starting at given pages ('before'). Give exactly one. Returns the folder holding the parts.",
             json!({
                 "path": { "type": "string" },
@@ -130,19 +130,19 @@ fn tools() -> Vec<Value> {
             &["path"],
         ),
         tool(
-            "voidflare_pdf_extract",
+            "swapcraft_pdf_extract",
             "Keep only some pages of a PDF in a new file.",
             json!({ "path": { "type": "string" }, "pages": { "type": "string", "description": "Pages and ranges, e.g. \"1,3,5-8\"." }, "out_dir": out_dir }),
             &["path", "pages"],
         ),
         tool(
-            "voidflare_pdf_ocr",
+            "swapcraft_pdf_ocr",
             "Make a scanned PDF searchable (OCR). English only: accents in other languages come out wrong.",
             json!({ "path": { "type": "string" }, "out_dir": out_dir }),
             &["path"],
         ),
         tool(
-            "voidflare_pdf_shrink",
+            "swapcraft_pdf_shrink",
             "Make a PDF smaller by recompressing its images.",
             json!({
                 "path": { "type": "string" },
@@ -153,23 +153,23 @@ fn tools() -> Vec<Value> {
             &["path"],
         ),
         tool(
-            "voidflare_info",
+            "swapcraft_info",
             "Size and type of a file, what it can be converted to, and for a PDF its page count and properties.",
             json!({ "path": { "type": "string" } }),
             &["path"],
         ),
-        tool("voidflare_engines", "Which conversion engines voidflare found on this PC, with versions. Use it to find out why a conversion failed.", json!({}), &[]),
+        tool("swapcraft_engines", "Which conversion engines SwapCraft found on this PC, with versions. Use it to find out why a conversion failed.", json!({}), &[]),
         tool(
-            "voidflare_recipes",
-            "List the recipes the user saved in voidflare: named chains of steps (convert, merge, shrink, OCR, split, extract) with the file types each takes.",
+            "swapcraft_recipes",
+            "List the recipes the user saved in SwapCraft: named chains of steps (convert, merge, shrink, OCR, split, extract) with the file types each takes.",
             json!({}),
             &[],
         ),
         tool(
-            "voidflare_recipe_run",
+            "swapcraft_recipe_run",
             "Run one of the user's saved recipes on files. Results go where the recipe says (by default beside the first file). Files the recipe cannot take are listed as failed.",
             json!({
-                "name": { "type": "string", "description": "Recipe name from voidflare_recipes (case does not matter)." },
+                "name": { "type": "string", "description": "Recipe name from swapcraft_recipes (case does not matter)." },
                 "paths": { "type": "array", "items": { "type": "string" }, "description": "Absolute paths of the files (or folders) to run it on." }
             }),
             &["name", "paths"],
@@ -197,14 +197,16 @@ fn uint(args: &Value, key: &str, default: u32, min: u32, max: u32) -> Result<u32
 
 /// Runs one tool. `Err` becomes a tool result with `isError: true`, so the model can read it and try again.
 pub fn call(sb: &Sandbox, name: &str, args: &Value) -> Result<Value, String> {
-    match name {
-        "voidflare_formats" => Ok(api::formats()),
-        "voidflare_engines" => Ok(api::engines()),
-        "voidflare_convert" => {
+    // The tools were called voidflare_* before the rename: those names still answer, without being listed.
+    let renamed = name.strip_prefix("voidflare_").map(|rest| format!("swapcraft_{rest}"));
+    match renamed.as_deref().unwrap_or(name) {
+        "swapcraft_formats" => Ok(api::formats()),
+        "swapcraft_engines" => Ok(api::engines()),
+        "swapcraft_convert" => {
             let (file, to) = (sb.file(text_arg(args, "path")?)?, text_arg(args, "to")?);
             api::convert(&file, to, opt_out(sb, args)?.as_deref())
         }
-        "voidflare_pdf_merge" => {
+        "swapcraft_pdf_merge" => {
             let list = args.get("paths").and_then(Value::as_array).ok_or("missing 'paths'")?;
             let files = list.iter().map(|v| v.as_str().ok_or_else(|| "'paths' must be strings".to_owned()).and_then(|s| sb.file(s))).collect::<Result<Vec<_>, _>>()?;
             let name = args.get("name").and_then(Value::as_str).filter(|s| !s.is_empty()).unwrap_or("merged.pdf");
@@ -213,7 +215,7 @@ pub fn call(sb: &Sandbox, name: &str, args: &Value) -> Result<Value, String> {
             }
             api::pdf_merge(&files, name, opt_out(sb, args)?.as_deref())
         }
-        "voidflare_pdf_split" => {
+        "swapcraft_pdf_split" => {
             let file = sb.file(text_arg(args, "path")?)?;
             let every = match args.get("every") {
                 None | Some(Value::Null) => None,
@@ -221,18 +223,18 @@ pub fn call(sb: &Sandbox, name: &str, args: &Value) -> Result<Value, String> {
             };
             api::pdf_split(&file, every, args.get("before").and_then(Value::as_str), opt_out(sb, args)?.as_deref())
         }
-        "voidflare_pdf_extract" => {
+        "swapcraft_pdf_extract" => {
             let file = sb.file(text_arg(args, "path")?)?;
             api::pdf_extract(&file, text_arg(args, "pages")?, opt_out(sb, args)?.as_deref())
         }
-        "voidflare_pdf_ocr" => api::pdf_ocr(&sb.file(text_arg(args, "path")?)?, opt_out(sb, args)?.as_deref()),
-        "voidflare_pdf_shrink" => {
+        "swapcraft_pdf_ocr" => api::pdf_ocr(&sb.file(text_arg(args, "path")?)?, opt_out(sb, args)?.as_deref()),
+        "swapcraft_pdf_shrink" => {
             let file = sb.file(text_arg(args, "path")?)?;
             api::pdf_shrink(&file, uint(args, "ppi", 150, 30, 600)?, uint(args, "quality", 60, 10, 100)?, opt_out(sb, args)?.as_deref())
         }
-        "voidflare_info" => api::info(&sb.file(text_arg(args, "path")?)?),
-        "voidflare_recipes" => api::recipes(),
-        "voidflare_recipe_run" => {
+        "swapcraft_info" => api::info(&sb.file(text_arg(args, "path")?)?),
+        "swapcraft_recipes" => api::recipes(),
+        "swapcraft_recipe_run" => {
             let recipe = api::find_recipe(text_arg(args, "name")?)?;
             // A recipe that saves to a fixed folder may only do so inside the sandbox, like out_dir.
             if let vf_core::recipe::Out::Folder(f) = &recipe.out {
@@ -268,8 +270,8 @@ pub fn handle(sb: &Sandbox, msg: &Value) -> Option<Value> {
                 json!({
                     "protocolVersion": version,
                     "capabilities": { "tools": { "listChanged": false } },
-                    "serverInfo": { "name": "voidflare", "title": "voidflare", "version": env!("CARGO_PKG_VERSION") },
-                    "instructions": "voidflare converts files offline on this PC. Call voidflare_formats to see what converts to what, then voidflare_convert. Paths must be absolute and inside the folders the server was allowed."
+                    "serverInfo": { "name": "swapcraft", "title": "SwapCraft", "version": env!("CARGO_PKG_VERSION") },
+                    "instructions": "SwapCraft converts files offline on this PC. Call swapcraft_formats to see what converts to what, then swapcraft_convert. Paths must be absolute and inside the folders the server was allowed."
                 }),
             )
         }
@@ -322,15 +324,29 @@ mod tests {
         let sb = Sandbox::new(&[], false);
         let init = handle(&sb, &json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05"}})).unwrap();
         assert_eq!(init["result"]["protocolVersion"], "2024-11-05");
-        assert_eq!(init["result"]["serverInfo"]["name"], "voidflare");
+        assert_eq!(init["result"]["serverInfo"]["name"], "swapcraft");
         assert!(handle(&sb, &json!({"jsonrpc":"2.0","method":"notifications/initialized"})).is_none());
         let list = handle(&sb, &json!({"jsonrpc":"2.0","id":2,"method":"tools/list"})).unwrap();
         let names: Vec<&str> = list["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
-        assert!(names.contains(&"voidflare_convert") && names.contains(&"voidflare_pdf_merge"));
+        assert!(names.contains(&"swapcraft_convert") && names.contains(&"swapcraft_pdf_merge"));
         let unknown = handle(&sb, &json!({"jsonrpc":"2.0","id":3,"method":"nope"})).unwrap();
         assert_eq!(unknown["error"]["code"], -32601);
         let odd = handle(&sb, &json!({"jsonrpc":"2.0","id":4,"method":"initialize","params":{"protocolVersion":"1999-01-01"}})).unwrap();
         assert_eq!(odd["result"]["protocolVersion"], LATEST);
+    }
+
+    #[test]
+    fn the_old_tool_names_still_answer() {
+        let sb = Sandbox::new(&[], false);
+        for tool in tools() {
+            let new = tool["name"].as_str().unwrap().to_owned();
+            assert!(new.starts_with("swapcraft_"), "{new}");
+            let old = new.replace("swapcraft_", "voidflare_");
+            // with no arguments each tool either answers or says what is missing, but never "unknown tool"
+            let said = call(&sb, &old, &json!({})).err().unwrap_or_default();
+            assert!(!said.contains("unknown tool"), "{old}: {said}");
+        }
+        assert!(call(&sb, "voidflare_nope", &json!({})).unwrap_err().contains("unknown tool"));
     }
 
     #[test]
@@ -356,7 +372,7 @@ mod tests {
     #[test]
     fn a_bad_call_is_a_tool_error_the_model_can_read() {
         let sb = Sandbox::new(&[], false);
-        let r = handle(&sb, &json!({"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"voidflare_convert","arguments":{}}})).unwrap();
+        let r = handle(&sb, &json!({"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"swapcraft_convert","arguments":{}}})).unwrap();
         assert_eq!(r["result"]["isError"], true);
         assert!(r["result"]["content"][0]["text"].as_str().unwrap().contains("path"));
     }

@@ -264,7 +264,7 @@ impl Recipe {
 
 /// `%APPDATA%\voidflare\recipes.json`, or the file named by `VOIDFLARE_RECIPES` (tests, portable setups).
 pub fn store_path() -> Option<PathBuf> {
-    if let Some(p) = std::env::var_os("VOIDFLARE_RECIPES") {
+    if let Some(p) = crate::platform::env_var("RECIPES") {
         return Some(PathBuf::from(p));
     }
     crate::platform::data_file("recipes.json")
