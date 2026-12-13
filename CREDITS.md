@@ -1,16 +1,16 @@
 # Credits and third-party notices
 
-voidflare is a thin, friendly layer on top of other people's work. This file says whose.
+SwapCraft (formerly voidflare) is a thin, friendly layer on top of other people's work. This file says whose.
 
 ## Author
 
-voidflare is made by Gabriele Denaro: [GitHub: Flaeren](https://github.com/Flaeren) · [gabrieledenaro.com](https://gabrieledenaro.com).
+SwapCraft is made by Gabriele Denaro: [GitHub: Flaeren](https://github.com/Flaeren) · [gabrieledenaro.com](https://gabrieledenaro.com).
 
 ## The conversion engines: the ArtCraft suite
 
 Every conversion is done by a command-line engine from the [ArtCraft](https://getartcraft.com) suite. We did not write them and we are grateful to the people who did.
 
-| voidflare app | Engine |
+| SwapCraft app | Engine |
 |---|---|
 | Word to PDF | WordCraft |
 | Excel to PDF | GridCraft |
@@ -20,13 +20,13 @@ Every conversion is done by a command-line engine from the [ArtCraft](https://ge
 | Image Converter | PhotoCraft |
 | Audio Converter | SoundCraft |
 | Video Converter | FilmCraft |
-| E-book Converter | WordCraft (PDF and Word) and VectorCraft (EPUB pages that are SVG drawings); reading EPUB and Kindle books and writing EPUB is voidflare's own Rust code |
-| Mail Converter | WordCraft (PDF) and MailCraft (Outlook PST files); reading messages and mailboxes is voidflare's own Rust code |
+| E-book Converter | WordCraft (PDF and Word) and VectorCraft (EPUB pages that are SVG drawings); reading EPUB and Kindle books and writing EPUB is SwapCraft's own Rust code |
+| Mail Converter | WordCraft (PDF) and MailCraft (Outlook PST files); reading messages and mailboxes is SwapCraft's own Rust code |
 
-- Versions in voidflare 0.3.2: WordCraft 0.12.0, GridCraft 0.13.0, DeckCraft 0.12.0, PdfCraft 0.15.0, CADCraft 0.14.0, PhotoCraft 0.19.0, SoundCraft 0.16.0, FilmCraft 0.16.0. They are pinned, with their SHA-256, in [`src/engines.json`](src/engines.json).
+- Versions in SwapCraft 0.10.1: WordCraft 0.19.1, GridCraft 0.20.0, DeckCraft 0.20.0, PdfCraft 0.23.2, CADCraft 0.14.0, PhotoCraft 0.24.6, SoundCraft 0.21.0, FilmCraft 0.21.1, VectorCraft 0.25.2, MailCraft 0.17.1. They are pinned, with their SHA-256, in [`src/engines.json`](src/engines.json).
 - The engines are distributed under the terms **MIT License or Apache License 2.0, at your option**, as stated in the `NOTICE` file shipped with each engine.
 - When an app brings its own engine (always for DWG to PDF, and for the others unless your PC already has a tested ArtCraft one, in which case nothing of it is copied and its own licence files stay in its installation), the pack carries it unmodified (apart from CADCraft) in the app's own folder, together with its `LICENSE-MIT`, `LICENSE-APACHE`, `NOTICE` and `ATTRIBUTION` files. Those files list the further components, fonts and models each engine bundles, with their own licences. **Keep them next to the engine if you redistribute it.**
-- The ArtCraft name, logo and trademarks are **not** covered by those licences and are not used by voidflare as its own. voidflare is an independent project and is not affiliated with or endorsed by the ArtCraft team. Where we mention ArtCraft we do it in plain text and link to their site.
+- The ArtCraft name, logo and trademarks are **not** covered by those licences and are not used by SwapCraft as its own. SwapCraft is an independent project and is not affiliated with or endorsed by the ArtCraft team. Where we mention ArtCraft we do it in plain text and link to their site.
 
 ### CADCraft and the local fix
 
@@ -34,7 +34,7 @@ The DWG to PDF app uses a CADCraft build that contains a small fix for blocks in
 
 ## Libraries we build on
 
-voidflare is written in Rust. The interface uses [egui](https://github.com/emilk/egui) and `eframe` (MIT OR Apache-2.0), through the forks the ArtCraft launchers use, and the other crates listed in `src/Cargo.lock` under their own licences (MIT, Apache-2.0 or similar). PDF merging uses [lopdf](https://github.com/J-F-Liu/lopdf). E-mail messages and mailboxes are read with [mail-parser](https://github.com/stalwartlabs/mail-parser) (Apache-2.0 OR MIT).
+SwapCraft is written in Rust. The interface uses [egui](https://github.com/emilk/egui) and `eframe` (MIT OR Apache-2.0), through the forks the ArtCraft launchers use, and the other crates listed in `src/Cargo.lock` under their own licences (MIT, Apache-2.0 or similar). PDF merging uses [lopdf](https://github.com/J-F-Liu/lopdf). E-mail messages and mailboxes are read with [mail-parser](https://github.com/stalwartlabs/mail-parser) (Apache-2.0 OR MIT).
 
 OGG files and the sound of WebM videos are encoded with **libvorbis** and the **aoTuV** tuning (Xiph.org Foundation and Aoyumi, BSD-3-Clause), compiled in through [vorbis_rs](https://github.com/ComunidadAylas/vorbis-rs) by Alejandro González (BSD-3-Clause); the picture of WebM videos with [rav1e](https://github.com/xiph/rav1e) (BSD-2-Clause, with the AOMedia patent licence in its `PATENTS` file). WAV files are read with [hound](https://github.com/ruuda/hound) (Apache-2.0). JSON, YAML, TOML and CSV data are read and written with [serde_json](https://github.com/serde-rs/json), [serde-saphyr](https://github.com/bourumir-wyngs/serde-saphyr), [toml](https://github.com/toml-rs/toml) (MIT OR Apache-2.0) and [csv](https://github.com/BurntSushi/rust-csv) (Unlicense OR MIT). The notices the BSD licences ask for travel with the programs in `THIRD-PARTY-NOTICES.txt` (source: `src/licenses/third-party/`).
 
@@ -50,6 +50,6 @@ Fonts are credited in each engine's `ATTRIBUTION.md` and in the licences of the 
 
 English is the source language. The Italian, Spanish, French and German texts were written with machine help and **have not yet been reviewed by native speakers**. Corrections are very welcome.
 
-## Licence of voidflare itself
+## Licence of SwapCraft itself
 
-voidflare's own code is licensed under the [GNU GPL 3.0 or later](LICENSE). Versions published before this change remain available under MIT or Apache-2.0.
+SwapCraft's own code is licensed under the [GNU GPL 3.0 or later](LICENSE). Versions published before this change remain available under MIT or Apache-2.0.

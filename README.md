@@ -121,7 +121,7 @@ You can also drop a file on `SwapCraft.exe` in Explorer, or send it there with *
 2. Unzip it to a folder of your own, for example `~/SwapCraft`, and run `swapcraft` (double click it, or `./swapcraft` in a terminal).
 3. Install the converters you need from their cards, as on Windows. In Settings you can add SwapCraft to your applications menu and to the desktop.
 
-Settings and recipes are kept in `~/.config/voidflare`. On Linux Mint, Settings > *Right-click menu* adds *Convert with SwapCraft* to Nemo's menu (right-click one or more files), and *Convert here with SwapCraft* to the empty space of a folder (copy the files with Ctrl+C, open the destination folder, right-click). Dragging with the right mouse button is a Windows File Explorer feature and is not on Linux. The Linux programs are built on Ubuntu 22.04, so they need a system at least that recent (Linux Mint 21 or newer, for example), 64-bit x86.
+Settings and recipes are kept in `~/.config/swapcraft` (an install from before the rename keeps using `~/.config/voidflare`). On Linux Mint, Settings > *Right-click menu* adds *Convert with SwapCraft* to Nemo's menu (right-click one or more files), and *Convert here with SwapCraft* to the empty space of a folder (copy the files with Ctrl+C, open the destination folder, right-click). Dragging with the right mouse button is a Windows File Explorer feature and is not on Linux. The Linux programs are built on Ubuntu 22.04, so they need a system at least that recent (Linux Mint 21 or newer, for example), 64-bit x86.
 
 ## What it converts
 
@@ -165,7 +165,7 @@ Or in any client's JSON configuration:
 { "mcpServers": { "swapcraft": { "command": "C:\\SwapCraft\\bin\\swapcraft-cli.exe", "args": ["mcp", "--allow", "C:\\Users\\you\\Documents"] } } }
 ```
 
-Tools: `voidflare_formats` (what converts to what), `voidflare_convert`, `voidflare_pdf_merge`, `voidflare_pdf_split`, `voidflare_pdf_extract`, `voidflare_pdf_ocr`, `voidflare_pdf_shrink`, `voidflare_info`, `voidflare_engines`. The server can only read and write inside the folder it was started in and each `--allow` folder you give it; `--allow-all` removes that limit. Nothing leaves your PC. The same engines are available from a terminal: `swapcraft-cli formats`, `swapcraft-cli convert book.epub --to pdf`.
+Tools: `swapcraft_formats` (what converts to what), `swapcraft_convert`, `swapcraft_pdf_merge`, `swapcraft_pdf_split`, `swapcraft_pdf_extract`, `swapcraft_pdf_ocr`, `swapcraft_pdf_shrink`, `swapcraft_info`, `swapcraft_engines`. The server can only read and write inside the folder it was started in and each `--allow` folder you give it; `--allow-all` removes that limit. The `voidflare_*` names used before 0.10.1 still work. Nothing leaves your PC. The same engines are available from a terminal: `swapcraft-cli formats`, `swapcraft-cli convert book.epub --to pdf`.
 
 ## System requirements
 

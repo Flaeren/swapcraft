@@ -4,6 +4,19 @@ All notable changes to SwapCraft (formerly voidflare) are listed here. The forma
 
 ## [Unreleased]
 
+## [0.10.1] - 2026-12-13
+
+### Added
+
+- **Signed updates.** The hub installs a new hub or app only if the release's list of checksums is signed with the project's key, with no option to skip the check. From this version on, an unsigned release is refused.
+- **Going back.** `swapcraft-cli rollback` puts back the hub that the last update replaced, `swapcraft-cli rollback <app-id>` does the same for one app. It works for updates made by this version or later.
+
+### Changed
+
+- The MCP tools are now called `swapcraft_*` and the server introduces itself as `swapcraft`. The old `voidflare_*` names still answer, so scripts keep working; an assistant that asks permission per tool name will ask again.
+- New installs keep their settings in a `swapcraft` folder. An existing `voidflare` folder stays in use as it is: nothing is moved.
+- Every `VOIDFLARE_*` environment variable can also be written `SWAPCRAFT_*`.
+
 ## [0.10.0] - 2026-12-11
 
 ### Added
