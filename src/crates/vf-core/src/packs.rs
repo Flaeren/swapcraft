@@ -380,13 +380,19 @@ pub fn plan(release: &Release, pack: &Pack, system_version: Option<&str>) -> Pla
 
 // ---------------------------------------------------------------- install and remove
 
+/// Where the version an update replaced is kept, beside `apps\` and not inside it, so nothing that looks for apps
+/// or engines sees it.
+pub fn previous_dir(apps_dir: &Path, id: &str) -> PathBuf {
+    apps_dir.with_file_name(".swapcraft-previous").join("apps").join(id)
+}
+
 fn remove_dir_quiet(p: &Path) {
     let _ = fs::remove_dir_all(p);
 }
 
 /// Installs a pack from ZIPs that are already on disk and verified: the app ZIP, and the engine ZIP when the
 /// engine is `Bundled`. Everything is unpacked beside the final folder and swapped in by renames, so a failure
-/// or a cancel leaves the previous install untouched.
+/// or a cancel leaves the previous install untouched. The version replaced is kept for [`rollback`].
 pub fn install_from_files(
     apps_dir: &Path,
     pack: &Pack,
@@ -398,6 +404,8 @@ pub fn install_from_files(
     let final_dir = apps_dir.join(&pack.id);
     let staging = apps_dir.join(format!(".{}.installing", pack.id));
     let previous = apps_dir.join(format!(".{}.previous", pack.id));
+    // the same app ZIP again is a repair: what was kept from the update before stays
+    let repair = installed(apps_dir, &pack.id).is_some_and(|have| have.app_sha256 == app_sha256);
     fs::create_dir_all(apps_dir).map_err(|e| format!("Cannot create {}: {e}", apps_dir.display()))?;
     remove_dir_quiet(&staging);
     remove_dir_quiet(&previous);
@@ -449,8 +457,46 @@ pub fn install_from_files(
         remove_dir_quiet(&staging);
         return Err(format!("Cannot finish installing {}: {e}", pack.name));
     }
+    if previous.exists() && !repair {
+        let kept = previous_dir(apps_dir, &pack.id);
+        remove_dir_quiet(&kept);
+        if let Some(parent) = kept.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        let _ = fs::rename(&previous, &kept);
+    }
     remove_dir_quiet(&previous);
     Ok(st)
+}
+
+/// Puts back the version of an app that the last update replaced. The two change places, so calling it again returns
+/// to the newer one.
+pub fn rollback(apps_dir: &Path, id: &str) -> Result<(), String> {
+    if !is_plain_name(id) {
+        return Err("Unusable pack name.".to_owned());
+    }
+    let kept = previous_dir(apps_dir, id);
+    if !kept.is_dir() {
+        return Err(format!("There is no previous version of {id} to go back to."));
+    }
+    let current = apps_dir.join(id);
+    let aside = apps_dir.join(format!(".{id}.previous"));
+    remove_dir_quiet(&aside);
+    if current.exists() {
+        fs::rename(&current, &aside).map_err(|e| format!("Cannot replace {id}: {e}. Close the app and try again."))?;
+    } else {
+        fs::create_dir_all(apps_dir).map_err(|e| format!("Cannot create {}: {e}", apps_dir.display()))?;
+    }
+    if let Err(e) = fs::rename(&kept, &current) {
+        if aside.exists() {
+            let _ = fs::rename(&aside, &current);
+        }
+        return Err(format!("Cannot put the previous version of {id} back: {e}"));
+    }
+    if aside.exists() {
+        let _ = fs::rename(&aside, &kept);
+    }
+    Ok(())
 }
 
 /// Removes an installed pack, but only one this installer made (it has `pack.json`).
@@ -466,6 +512,7 @@ pub fn remove(apps_dir: &Path, id: &str) -> Result<(), String> {
     remove_dir_quiet(&gone);
     fs::rename(&dir, &gone).map_err(|e| format!("Cannot remove it: {e}. Close the app and try again."))?;
     remove_dir_quiet(&gone);
+    remove_dir_quiet(&previous_dir(apps_dir, id));
     Ok(())
 }
 
@@ -654,6 +701,33 @@ mod tests {
         // A folder that voidflare did not install (no pack.json) is never deleted.
         fs::create_dir_all(apps.join("foreign")).unwrap();
         assert!(remove(&apps, "foreign").is_err() && apps.join("foreign").exists());
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn an_update_can_be_undone_and_redone() {
+        let d = scratch("rollback");
+        let apps = d.join("apps");
+        let z = d.join("a.zip");
+        let cancel = AtomicBool::new(false);
+        let p = Pack { engine: None, ..pack() };
+        let program = apps.join("word-to-pdf").join(APP_EXE);
+        let put = |body: &[u8], hash: &str| {
+            zip_with(&z, &[(APP_EXE, body)]);
+            install_from_files(&apps, &p, &z, hash, None, &cancel).unwrap();
+        };
+        put(b"v1", "aa");
+        assert!(rollback(&apps, "word-to-pdf").unwrap_err().contains("no previous version"), "a first install has none");
+        put(b"v2", "bb");
+        put(b"v2", "bb"); // a repair does not throw v1 away
+        rollback(&apps, "word-to-pdf").unwrap();
+        assert_eq!(fs::read(&program).unwrap(), b"v1");
+        assert_eq!(installed(&apps, "word-to-pdf").unwrap().app_sha256, "aa");
+        rollback(&apps, "word-to-pdf").unwrap();
+        assert_eq!(fs::read(&program).unwrap(), b"v2");
+        assert!(rollback(&apps, "..").is_err());
+        remove(&apps, "word-to-pdf").unwrap();
+        assert!(!previous_dir(&apps, "word-to-pdf").exists(), "removing an app removes what was kept of it");
         let _ = fs::remove_dir_all(&d);
     }
 

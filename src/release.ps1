@@ -53,7 +53,7 @@ function New-Zip([string]$Zip, [string]$Dir, [scriptblock]$Skip) {
 function Size-Mb([string]$p) { "{0:N1} MB" -f ((Get-Item $p).Length / 1MB) }
 
 # Leftovers of a hub replaced while it ran (*.old.exe) and the install record the hub writes into a pack it installed.
-$leftovers = { param($rel) $rel -like "*.old.exe" -or $rel -like "*.old.dll" -or $rel -eq "pack.json" -or $rel -like "*/pack.json" -or $rel -in @("voidflare.exe", "voidflare-cli.exe") }
+$leftovers = { param($rel) $rel -like ".swapcraft-previous/*" -or $rel -like "*.old.exe" -or $rel -like "*.old.dll" -or $rel -eq "pack.json" -or $rel -like "*/pack.json" -or $rel -in @("voidflare.exe", "voidflare-cli.exe") }
 
 # 1. full bundle, 2. hub alone
 $full = Join-Path $out "swapcraft-$version-windows.zip"

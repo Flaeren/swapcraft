@@ -3,6 +3,7 @@
 //!   swapcraft-cli formats                          what converts to what
 //!   swapcraft-cli convert <file> --to <format>     one conversion; --out-dir DIR, --json
 //!   swapcraft-cli engines                          which engines were found
+//!   swapcraft-cli rollback [app-id]                the hub, or one app, as it was before its last update
 //!   swapcraft-cli mcp [--allow DIR]... [--allow-all]   MCP server on stdin/stdout, for LLMs
 //!
 //! Output is JSON when `--json` is given (or always for `formats` and `engines`); the exit code is 0 on
@@ -23,6 +24,8 @@ USAGE:
   swapcraft-cli recipes                           the recipes saved in the hub (JSON)
   swapcraft-cli recipe <name> <file|folder>... [--json]
                                                   run a saved recipe on files
+  swapcraft-cli rollback [app-id]                 go back to the version the last update replaced (the hub,
+                                                  or one app such as word-to-pdf); again to return
   swapcraft-cli mcp [--allow DIR]... [--allow-all]
                                                   MCP server on stdin/stdout. It may only touch the folder
                                                   it was started in plus each --allow DIR (--allow-all: anywhere).
@@ -51,6 +54,7 @@ fn main() -> ExitCode {
         },
         Some("recipe") => run_recipe(&args[1..]),
         Some("mcp") => serve_mcp(&args[1..]),
+        Some("rollback") => rollback(&args[1..]),
         Some("--version" | "-V") => {
             println!("swapcraft-cli {}", env!("CARGO_PKG_VERSION"));
             ExitCode::SUCCESS
@@ -130,6 +134,32 @@ fn run_recipe(args: &[String]) -> ExitCode {
         Err(e) if json => {
             println!("{}", serde_json::json!({ "error": e }));
             ExitCode::from(1)
+        }
+        Err(e) => {
+            eprintln!("error: {e}");
+            ExitCode::from(1)
+        }
+    }
+}
+
+/// The hub's folder is this program's home: the command line sits in it, or in its `bin\`.
+fn rollback(args: &[String]) -> ExitCode {
+    if args.len() > 1 {
+        eprintln!("rollback takes at most one app id\n\n{HELP}");
+        return ExitCode::from(2);
+    }
+    let result = std::env::current_exe()
+        .ok()
+        .and_then(|e| vf_core::layout::home_of(&e))
+        .ok_or_else(|| "Cannot tell which folder SwapCraft is in.".to_owned())
+        .and_then(|home| match args.first() {
+            Some(id) => vf_core::packs::rollback(&home.join("apps"), id).map(|()| format!("{id}: the previous version is back.")),
+            None => vf_core::update::rollback_hub_at(&home.join(vf_core::update::HUB_NAME)).map(|v| format!("SwapCraft {v} is back. Close it and open it again.")),
+        });
+    match result {
+        Ok(said) => {
+            println!("{said}");
+            ExitCode::SUCCESS
         }
         Err(e) => {
             eprintln!("error: {e}");

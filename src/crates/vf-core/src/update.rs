@@ -285,6 +285,7 @@ pub fn install_from_zip(zip: &Path, exe: &Path, work: &Path) -> Result<(), Strin
     let Some(new) = new else {
         return Err("The update has no usable SwapCraft.exe; nothing was changed.".to_owned());
     };
+    keep_previous(exe);
     replace_exe(exe, &new)?;
     // The command-line program (and MCP server) travels with the hub: replace it too when the update has one.
     // Best effort: an MCP client may be holding it, and a stale command line never stops the hub.
@@ -313,6 +314,69 @@ pub fn install_from_zip(zip: &Path, exe: &Path, work: &Path) -> Result<(), Strin
     // a new name and the new one is picked up the next time it starts. Best effort, like the others.
     place_tray(exe, &unpacked);
     Ok(())
+}
+
+/// The folder beside the hub with the programs the last update replaced.
+fn previous_hub_dir(exe: &Path) -> PathBuf {
+    exe.with_file_name(".swapcraft-previous").join("hub")
+}
+
+/// Copies the hub at `exe` and the programs that travel with it into `dir`. All of them or none.
+fn copy_hub_set(exe: &Path, dir: &Path) -> bool {
+    let _ = fs::remove_dir_all(dir);
+    let Some(hub) = exe.file_name() else { return false };
+    let helpers = crate::layout::HELPERS.into_iter().filter_map(|name| crate::layout::helper(exe, name).map(|p| (std::ffi::OsString::from(name), p)));
+    let done = fs::create_dir_all(dir).is_ok() && std::iter::once((hub.to_owned(), exe.to_path_buf())).chain(helpers).all(|(name, from)| fs::copy(from, dir.join(name)).is_ok());
+    if !done {
+        let _ = fs::remove_dir_all(dir);
+    }
+    done
+}
+
+/// Keeps the programs an update is about to replace, for [`rollback_hub_at`]. Best effort: with a full disk the
+/// update itself fails, and a copy that cannot be made never stops one that can.
+fn keep_previous(exe: &Path) {
+    let dir = previous_hub_dir(exe);
+    if copy_hub_set(exe, &dir) {
+        let _ = fs::write(dir.join("version.txt"), env!("CARGO_PKG_VERSION"));
+    } else {
+        let _ = fs::remove_dir_all(dir);
+    }
+}
+
+/// Puts back the hub (and the programs that travel with it) that the last update replaced. The two sets change
+/// places, so calling it again returns to the newer one. Returns the version now in place, when known. A running
+/// hub keeps running: it is the next start that shows the change.
+pub fn rollback_hub_at(exe: &Path) -> Result<String, String> {
+    let kept = previous_hub_dir(exe);
+    let hub = exe.file_name().ok_or("Cannot tell which program the hub is.")?;
+    if !is_exe(&kept.join(hub)) {
+        return Err("There is no previous version of SwapCraft to go back to.".to_owned());
+    }
+    let version = fs::read_to_string(kept.join("version.txt")).map_or_else(|_| "unknown".to_owned(), |v| v.trim().to_owned());
+    let swap = kept.with_file_name("hub.swap");
+    if !copy_hub_set(exe, &swap) {
+        return Err("Cannot keep a copy of the current version, so nothing was changed.".to_owned());
+    }
+    let _ = fs::write(swap.join("version.txt"), env!("CARGO_PKG_VERSION"));
+    let put = |name: &str, target: PathBuf| -> Result<(), String> {
+        let incoming = target.with_file_name(format!("{name}.incoming"));
+        fs::copy(kept.join(name), &incoming).map_err(|e| format!("Cannot write {}: {e}", incoming.display()))?;
+        let result = if target.exists() { replace_exe(&target, &incoming) } else { fs::rename(&incoming, &target).map_err(|e| e.to_string()) };
+        let _ = fs::remove_file(&incoming);
+        result
+    };
+    // the hub first: if it cannot be put back nothing else is touched
+    put(&hub.to_string_lossy(), exe.to_path_buf())?;
+    let mut left = Vec::new();
+    for name in crate::layout::HELPERS {
+        if kept.join(name).is_file() && put(name, place_for(exe, name)).is_err() {
+            left.push(name);
+        }
+    }
+    let _ = fs::remove_dir_all(&kept);
+    let _ = fs::rename(&swap, &kept);
+    if left.is_empty() { Ok(version) } else { Err(format!("The hub went back to {version}, but these could not be replaced: {}.", left.join(", "))) }
 }
 
 /// Where the new copy of a helper goes (its folder is made when missing). A copy still beside the hub is replaced
@@ -790,6 +854,28 @@ mod tests {
         assert!(!root.join("README.txt").exists(), "nothing but the hub (and its command line) is copied out");
         assert_eq!(fs::read(root.join("swapcraft-cli.exe")).unwrap(), b"MZ-new-cli", "the command line travels with the hub");
         assert_eq!(fs::read(root.join("swapcraft-cli.old.exe")).unwrap(), b"MZ-old-cli");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn a_hub_update_can_be_undone_and_redone() {
+        let root = std::env::temp_dir().join(format!("vf-hub-rollback-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let exe = root.join("SwapCraft.exe");
+        fs::write(&exe, b"MZ-old-hub").unwrap();
+        fs::write(root.join("swapcraft-cli.exe"), b"MZ-old-cli").unwrap();
+        assert!(rollback_hub_at(&exe).unwrap_err().contains("no previous version"));
+        let zip = root.join("update.zip");
+        zip_with(&zip, &[("SwapCraft.exe", b"MZ-new-hub"), ("swapcraft-cli.exe", b"MZ-new-cli")]);
+        install_from_zip(&zip, &exe, &root.join(".work")).expect("the swap works");
+        rollback_hub_at(&exe).expect("back to the old one");
+        assert_eq!(fs::read(&exe).unwrap(), b"MZ-old-hub");
+        assert_eq!(fs::read(root.join("swapcraft-cli.exe")).unwrap(), b"MZ-old-cli");
+        rollback_hub_at(&exe).expect("and forward again");
+        assert_eq!(fs::read(&exe).unwrap(), b"MZ-new-hub");
+        assert_eq!(fs::read(root.join("swapcraft-cli.exe")).unwrap(), b"MZ-new-cli");
         let _ = fs::remove_dir_all(&root);
     }
 
