@@ -137,7 +137,7 @@ fn tools() -> Vec<Value> {
         ),
         tool(
             "swapcraft_pdf_ocr",
-            "Make a scanned PDF searchable (OCR). English only: accents in other languages come out wrong.",
+            "Make a scanned PDF searchable (OCR): the words are added invisibly over the pages, which keep their look. For text in the Latin alphabet, accents included; trained on Italian documents.",
             json!({ "path": { "type": "string" }, "out_dir": out_dir }),
             &["path"],
         ),

@@ -8,6 +8,7 @@ mod notify;
 mod recipes;
 mod settings;
 mod single;
+mod whatsnew;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -226,6 +227,8 @@ struct Hub {
     recipes: recipes::RecipesTab,
     /// "voidflare is now SwapCraft": shown once, right after the hub renamed itself (see `main`).
     renamed_notice: bool,
+    /// The "what's new" window.
+    news: whatsnew::News,
 }
 
 /// Left in the data folder by the hub that renamed itself, for the SwapCraft.exe it starts.
@@ -325,6 +328,7 @@ impl Hub {
             tab: if vf_core::platform::env_var("HUB_TAB").is_some_and(|v| v == "recipes") { Tab::Recipes } else { Tab::Apps },
             recipes: recipes::RecipesTab::default(),
             renamed_notice: false,
+            news: whatsnew::News::new(),
         }
     }
 
@@ -436,6 +440,9 @@ impl eframe::App for Hub {
         });
         let ctx = ui.ctx().clone();
         self.settings.ui(&ctx, &t, &mut self.auto_on, &mut self.at_once);
+        if !self.renamed_notice && !self.settings.show_welcome() {
+            self.news.ui(&ctx, &t);
+        }
         if self.renamed_notice && !self.settings.show_welcome() {
             let mut close = false;
             let resp = egui::Modal::new(egui::Id::unique("renamed")).show(&ctx, |ui| {
@@ -1342,7 +1349,17 @@ impl Hub {
                 if room > built_w + 10.0 {
                     let link = footer_link(ui, t, rect, rect.right() - PAD, &built, "https://getartcraft.com");
                     if room > built_w + version_w + 30.0 {
-                        ui.painter().text(pos2(link - 14.0, rect.center().y), Align2::RIGHT_CENTER, version, FOOT(), t.faint);
+                        // the version opens what is new in it
+                        let area = Rect::from_min_max(pos2(link - 14.0 - version_w, rect.top()), pos2(link - 14.0, rect.bottom()));
+                        let resp = ui.interact(area, ui.scope_id().with("version-news"), Sense::click()).on_hover_text(tr("hub.news_hint"));
+                        let color = if resp.hovered() { t.ink_strong } else { t.faint };
+                        ui.painter().text(pos2(area.left(), rect.center().y), Align2::LEFT_CENTER, version, FOOT(), color);
+                        if resp.hovered() {
+                            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                        }
+                        if resp.clicked() {
+                            self.news.show();
+                        }
                     }
                 }
             }

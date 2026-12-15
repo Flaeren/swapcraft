@@ -31,12 +31,14 @@ pub const FILMCRAFT: Engine = Engine { folder: "FilmCraft", cli: cli!("filmcraft
 pub const MAILCRAFT: Engine = Engine { folder: "MailCraft", cli: cli!("mailcraft-cli"), env: "VOIDFLARE_MAILCRAFT" };
 /// VectorCraft draws the pages of an EPUB that are SVG drawings; it travels inside the E-book Converter.
 pub const VECTORCRAFT: Engine = Engine { folder: "VectorCraft", cli: cli!("vectorcraft-cli"), env: "VOIDFLARE_VECTORCRAFT" };
+/// OCRoid (ours, not part of the ArtCraft suite) reads the text of scans and photos; its models sit beside it in `models`.
+pub const OCROID: Engine = Engine { folder: "OCRoid", cli: cli!("ocroid-cli"), env: "VOIDFLARE_OCROID" };
 /// CADCraft installs under `%LOCALAPPDATA%ProgramsArtCraft`, not Program Files (`find` looks in both).
 pub const CADCRAFT: Engine = Engine { folder: "CADCraft", cli: cli!("cadcraft-cli"), env: "VOIDFLARE_CADCRAFT" };
 
 /// The engine a manifest names (`wordcraft`, `gridcraft`, ...), if voidflare drives it.
 pub fn by_name(name: &str) -> Option<&'static Engine> {
-    [&WORDCRAFT, &GRIDCRAFT, &DECKCRAFT, &PDFCRAFT, &CADCRAFT, &PHOTOCRAFT, &SOUNDCRAFT, &FILMCRAFT, &MAILCRAFT, &VECTORCRAFT].into_iter().find(|e| e.folder.eq_ignore_ascii_case(name))
+    [&WORDCRAFT, &GRIDCRAFT, &DECKCRAFT, &PDFCRAFT, &CADCRAFT, &PHOTOCRAFT, &SOUNDCRAFT, &FILMCRAFT, &MAILCRAFT, &VECTORCRAFT, &OCROID].into_iter().find(|e| e.folder.eq_ignore_ascii_case(name))
 }
 
 impl Engine {

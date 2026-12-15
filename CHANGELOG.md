@@ -4,6 +4,15 @@ All notable changes to SwapCraft (formerly voidflare) are listed here. The forma
 
 ## [Unreleased]
 
+### Added
+
+- **OCRoid, a new app and a new engine of our own.** It reads the text of scans and photos of documents, accented letters included, and writes a text file or a searchable PDF. The words go invisibly over the pages: the scan is not compressed again and looks the same.
+- **Release notes in the hub.** After an update the hub shows once what changed, version by version. Click the version number at the bottom of the window to open it again. The text is inside the program: nothing is read from the internet.
+
+### Changed
+
+- **OCR in PDF Tools, in the recipes and in the MCP tools uses OCRoid** instead of PdfCraft, which reads English only. Turned pages are read too, and pages that already have text are left alone.
+
 ### Fixed
 
 - **The drop bar picks up an update at once.** After the hub updated itself, the drop bar that was already running stayed the old version until the next sign-in, so a fix to the bar seemed not to have arrived. The new version now restarts a drop bar that is still running the old one.

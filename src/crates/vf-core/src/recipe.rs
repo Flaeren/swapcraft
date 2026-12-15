@@ -465,7 +465,7 @@ fn run_step(step: &Step, input: &Path, dir: &Path, note: &dyn Fn(String)) -> Res
             Ok(if several { dir } else { made })
         }
         Step::Shrink(level) => pdf::batch(&pdfcraft()?, input, level.pass(), &dir),
-        Step::Ocr => pdf::batch(&pdfcraft()?, input, Pass::Ocr, &dir),
+        Step::Ocr => crate::ocr::make_searchable(&pdfcraft()?, input, &dir, note),
         Step::Split(n) => pdf::split(&pdfcraft()?, input, &SplitBy::Every(*n), &dir),
         Step::Extract(pages) => pdf::extract(&pdfcraft()?, input, pages, &dir),
         Step::Merge => unreachable!("merge works on all the files at once"),

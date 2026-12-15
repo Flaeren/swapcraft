@@ -42,7 +42,7 @@ try {
     Copy-Item $notices $out -Force
     $licence = Join-Path $src "..\LICENSE"
     Copy-Item $licence $out -Force
-    $engines = @{ "word-to-pdf" = "WordCraft"; "excel-to-pdf" = "GridCraft"; "slides-to-pdf" = "DeckCraft"; "pdf-tools" = "PdfCraft"; "dwg-to-pdf" = "CADCraft"; "image-converter" = "PhotoCraft"; "audio-converter" = "SoundCraft"; "video-converter" = "FilmCraft"; "ebook-converter" = @("WordCraft", "VectorCraft"); "mail-converter" = @("WordCraft", "MailCraft") }
+    $engines = @{ "word-to-pdf" = "WordCraft"; "excel-to-pdf" = "GridCraft"; "slides-to-pdf" = "DeckCraft"; "pdf-tools" = @("PdfCraft", "OCRoid"); "dwg-to-pdf" = "CADCraft"; "image-converter" = "PhotoCraft"; "audio-converter" = "SoundCraft"; "video-converter" = "FilmCraft"; "ebook-converter" = @("WordCraft", "VectorCraft"); "mail-converter" = @("WordCraft", "MailCraft"); "scan-to-text" = @("OCRoid", "PdfCraft") }
     $ids = Get-ChildItem (Join-Path $src "crates") -Directory -Filter "app-*" | ForEach-Object { $_.Name.Substring(4) }
     foreach ($id in $ids) {
         $dest = Join-Path $out "apps\$id"

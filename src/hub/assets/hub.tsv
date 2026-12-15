@@ -89,7 +89,7 @@ hub.app.excel-to-pdf.blurb	XLSX, CSV and TSV spreadsheets to PDF, Excel or CSV, 
 hub.app.slides-to-pdf.tagline	Presentations to PDF	Presentazioni in PDF	Presentaciones a PDF	Présentations en PDF	Präsentationen als PDF
 hub.app.slides-to-pdf.blurb	PowerPoint presentations to PDF, one file or a whole folder. No Office needed, nothing uploaded.	Presentazioni PowerPoint in PDF, un file o un'intera cartella. Non serve Office, non viene caricato nulla.	Presentaciones de PowerPoint a PDF, un archivo o una carpeta entera. No hace falta Office, no se sube nada.	Présentations PowerPoint en PDF, un fichier ou un dossier entier. Pas besoin d'Office, rien n'est envoyé.	PowerPoint-Präsentationen als PDF, eine Datei oder ein ganzer Ordner. Kein Office nötig, nichts wird hochgeladen.
 hub.app.pdf-tools.tagline	Convert, merge, split, OCR, shrink	Converti, unisci, dividi, OCR, comprimi	Convertir, unir, dividir, OCR, comprimir	Convertir, fusionner, diviser, OCR, compresser	Umwandeln, zusammenfügen, teilen, OCR, verkleinern
-hub.app.pdf-tools.blurb	PDF to Word, PowerPoint, HTML, RTF, text or pictures; merge, split, extract pages, shrink; OCR in English.	Da PDF a Word, PowerPoint, HTML, RTF, testo o immagini; unisci, dividi, estrai pagine, comprimi; OCR in inglese.	De PDF a Word, PowerPoint, HTML, RTF, texto o imágenes; unir, dividir, extraer páginas, comprimir; OCR en inglés.	PDF vers Word, PowerPoint, HTML, RTF, texte ou images ; fusion, découpage, extraction de pages, compression ; OCR en anglais.	PDF in Word, PowerPoint, HTML, RTF, Text oder Bilder; zusammenfügen, teilen, Seiten extrahieren, verkleinern; OCR auf Englisch.
+hub.app.pdf-tools.blurb	PDF to Word, PowerPoint, HTML, RTF, text or pictures; merge, split, extract pages, shrink; OCR.	Da PDF a Word, PowerPoint, HTML, RTF, testo o immagini; unisci, dividi, estrai pagine, comprimi; OCR.	De PDF a Word, PowerPoint, HTML, RTF, texto o imágenes; unir, dividir, extraer páginas, comprimir; OCR.	PDF vers Word, PowerPoint, HTML, RTF, texte ou images ; fusion, découpage, extraction de pages, compression ; OCR.	PDF in Word, PowerPoint, HTML, RTF, Text oder Bilder; zusammenfügen, teilen, Seiten extrahieren, verkleinern; OCR.
 hub.app.image-converter.tagline	Convert images in batch	Converti immagini in serie	Convierte imágenes por lotes	Convertissez des images par lots	Bilder stapelweise umwandeln
 hub.app.image-converter.blurb	PNG, JPG, WebP, TIFF, BMP, GIF, ICO and more, one image or a whole folder. Nothing uploaded.	PNG, JPG, WebP, TIFF, BMP, GIF, ICO e altri, un'immagine o un'intera cartella. Non viene caricato nulla.	PNG, JPG, WebP, TIFF, BMP, GIF, ICO y más, una imagen o una carpeta entera. No se sube nada.	PNG, JPG, WebP, TIFF, BMP, GIF, ICO et plus, une image ou un dossier entier. Rien n'est envoyé.	PNG, JPG, WebP, TIFF, BMP, GIF, ICO und mehr, ein Bild oder ein ganzer Ordner. Nichts wird hochgeladen.
 hub.app.audio-converter.tagline	Convert and normalise audio	Converti e normalizza l'audio	Convierte y normaliza audio	Convertissez et normalisez l'audio	Audio umwandeln und normalisieren
@@ -159,7 +159,7 @@ rec.level_light	light (200 ppi)	leggera (200 ppi)	ligera (200 ppi)	légère (200
 rec.level_balanced	balanced (150 ppi)	equilibrata (150 ppi)	equilibrada (150 ppi)	équilibrée (150 ppi)	ausgewogen (150 ppi)
 rec.level_small	smallest (100 ppi)	massima (100 ppi)	máxima (100 ppi)	maximale (100 ppi)	maximal (100 ppi)
 rec.merge_hint	All files of the run into one PDF, a bookmark each	Tutti i file in un solo PDF, un segnalibro per file	Todos los archivos en un solo PDF, un marcador por archivo	Tous les fichiers dans un seul PDF, un signet par fichier	Alle Dateien in ein PDF, ein Lesezeichen pro Datei
-rec.ocr_hint	Searchable text on scanned pages (English)	Testo cercabile nelle pagine scansionate (inglese)	Texto buscable en páginas escaneadas (inglés)	Texte consultable sur les pages numérisées (anglais)	Durchsuchbarer Text auf gescannten Seiten (Englisch)
+rec.ocr_hint	Searchable text on scanned pages	Testo cercabile nelle pagine scansionate	Texto buscable en páginas escaneadas	Texte consultable sur les pages numérisées	Durchsuchbarer Text auf gescannten Seiten
 rec.split_every	a new file every	un file nuovo ogni	un archivo nuevo cada	un nouveau fichier toutes les	eine neue Datei alle
 rec.pages	pages	pagine	páginas	pages	Seiten
 rec.remove_step	Remove this step	Togli questo passo	Quitar este paso	Retirer cette étape	Diesen Schritt entfernen
@@ -258,3 +258,26 @@ hub.st_queued	Waiting for its turn	In attesa del suo turno	Esperando su turno	En
 hub.row_at_once	Simultaneous downloads	Download simultanei	Descargas simultáneas	Téléchargements simultanés	Gleichzeitige Downloads
 hub.row_at_once_text	How many apps to download together. They share your connection, so each one is slower.	Quante app scaricare insieme. La connessione si divide tra loro, quindi ognuna va più piano.	Cuántas apps descargar a la vez. Se reparten la conexión, así que cada una va más despacio.	Combien d'applications télécharger ensemble. Elles se partagent la connexion, donc chacune va moins vite.	Wie viele Apps gleichzeitig geladen werden. Sie teilen sich die Verbindung, jede lädt also langsamer.
 hub.no_limit	No limit	Senza limite	Sin límite	Sans limite	Ohne Limit
+hub.app.scan-to-text.tagline	Scansioni e foto in testo	Scansioni e foto in testo	Scansioni e foto in testo	Scansioni e foto in testo	Scansioni e foto in testo
+hub.app.scan-to-text.blurb	Legge il testo di scansioni e foto di documenti, accenti compresi. Lo salva in un file di testo oppure lo mette, invisibile, sopra le pagine del PDF: così puoi cercarlo e copiarlo, e la scansione resta com'è. Non viene caricato nulla.	Legge il testo di scansioni e foto di documenti, accenti compresi. Lo salva in un file di testo oppure lo mette, invisibile, sopra le pagine del PDF: così puoi cercarlo e copiarlo, e la scansione resta com'è. Non viene caricato nulla.	Legge il testo di scansioni e foto di documenti, accenti compresi. Lo salva in un file di testo oppure lo mette, invisibile, sopra le pagine del PDF: così puoi cercarlo e copiarlo, e la scansione resta com'è. Non viene caricato nulla.	Legge il testo di scansioni e foto di documenti, accenti compresi. Lo salva in un file di testo oppure lo mette, invisibile, sopra le pagine del PDF: così puoi cercarlo e copiarlo, e la scansione resta com'è. Non viene caricato nulla.	Legge il testo di scansioni e foto di documenti, accenti compresi. Lo salva in un file di testo oppure lo mette, invisibile, sopra le pagine del PDF: così puoi cercarlo e copiarlo, e la scansione resta com'è. Non viene caricato nulla.
+hub.month_1	January	gennaio	enero	janvier	Januar
+hub.month_2	February	febbraio	febrero	février	Februar
+hub.month_3	March	marzo	marzo	mars	März
+hub.month_4	April	aprile	abril	avril	April
+hub.month_5	May	maggio	mayo	mai	Mai
+hub.month_6	June	giugno	junio	juin	Juni
+hub.month_7	July	luglio	julio	juillet	Juli
+hub.month_8	August	agosto	agosto	août	August
+hub.month_9	September	settembre	septiembre	septembre	September
+hub.month_10	October	ottobre	octubre	octobre	Oktober
+hub.month_11	November	novembre	noviembre	novembre	November
+hub.month_12	December	dicembre	diciembre	décembre	Dezember
+hub.news_date	{m} {d}, {y}	{d} {m} {y}	{d} de {m} de {y}	{d} {m} {y}	{d}. {m} {y}
+hub.news_version	Versione {v}	Versione {v}	Versione {v}	Versione {v}	Versione {v}
+hub.news_update	Aggiornamento	Aggiornamento	Aggiornamento	Aggiornamento	Aggiornamento
+hub.news_fix	Correzione di bug	Correzione di bug	Correzione di bug	Correzione di bug	Correzione di bug
+hub.news_removed	Rimosso	Rimosso	Rimosso	Rimosso	Rimosso
+hub.news_security	Sicurezza	Sicurezza	Sicurezza	Sicurezza	Sicurezza
+hub.news_limit	Limite noto	Limite noto	Limite noto	Limite noto	Limite noto
+hub.news_hint	Note di rilascio	Note di rilascio	Note di rilascio	Note di rilascio	Note di rilascio
+hub.news_title	Note di rilascio	Note di rilascio	Note di rilascio	Note di rilascio	Note di rilascio

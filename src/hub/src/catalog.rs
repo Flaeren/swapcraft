@@ -122,6 +122,15 @@ pub const APPS: &[App] = &[
         exe: None,
         pack: true,
     },
+    App {
+        id: "scan-to-text",
+        name: "OCRoid",
+        engine: "OCRoid",
+        with: Some("PdfCraft"),
+        color: [0xb4, 0xe0, 0x50],
+        exe: None,
+        pack: true,
+    },
 ];
 
 /// Looks for the portable build next to the hub (`apps/<folder>/<exe>`), or, in the source tree,
@@ -157,7 +166,7 @@ mod tests {
         assert!(i18n::gaps(CATALOG).is_empty(), "missing translations: {:?}", i18n::gaps(CATALOG));
         let keys: Vec<&str> = CATALOG.lines().skip(1).filter_map(|l| l.split('\t').next()).collect();
         // catalog.rs last: the split('"') below has one quote, which would shift every file after it
-        let sources = [include_str!("main.rs"), include_str!("settings.rs"), include_str!("recipes.rs"), include_str!("menu.rs"), include_str!("catalog.rs")].join("\n");
+        let sources = [include_str!("main.rs"), include_str!("settings.rs"), include_str!("recipes.rs"), include_str!("menu.rs"), include_str!("whatsnew.rs"), include_str!("catalog.rs")].join("\n");
         let mut used: Vec<String> = Vec::new();
         for part in sources.split('"').skip(1).step_by(2) {
             if ["hub.", "rec.", "menu.", "tray."].iter().any(|p| part.starts_with(p)) && !part.ends_with(".rs") && !part.ends_with('.') && part.chars().all(|c| c.is_ascii_alphanumeric() || "._-".contains(c)) {
@@ -171,6 +180,8 @@ mod tests {
         for level in vf_core::recipe::Level::ALL {
             used.push(format!("rec.level_{}", level.word()));
         }
+        // built with format! in whatsnew.rs
+        used.extend((1..=12).map(|m| format!("hub.month_{m}")));
         for app in APPS {
             used.push(format!("hub.app.{}.tagline", app.id));
             used.push(format!("hub.app.{}.blurb", app.id));

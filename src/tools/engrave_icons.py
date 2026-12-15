@@ -6,7 +6,8 @@ in the manner of old astronomical plates. Deterministic (fixed seeds), so the ic
 
 One icon per app, in the app's colour (the same colours as hub/src/catalog.rs):
   dwg-to-pdf constellation, word-to-pdf comet, excel-to-pdf ringed planet, slides-to-pdf eclipse,
-  pdf-tools binary star, image-converter nebula, audio-converter pulsar, video-converter black hole.
+  pdf-tools binary star, image-converter nebula, audio-converter pulsar, video-converter black hole,
+  mail-converter relay, scan-to-text lens over lines of signs.
 """
 import math
 import random
@@ -389,6 +390,40 @@ def relay(art, color):
     return [(350, 660, 220), (752, 278, 130), (560, 470, 160)]
 
 
+def lens(art, color):
+    """A glass over a page of signs: faint dashes turn bold and bright where the lens reads them (OCR)."""
+    d = ImageDraw.Draw(art, "RGBA")
+    cx, cy, r = 560, 470, 232
+    rnd = random.Random(11)
+    for row in range(9):
+        y = 212 + row * 76
+        x = 176 + (44 if row % 4 == 0 else 0)
+        end = 848 - (210 if row % 4 == 3 else 0)
+        while x < end:
+            n = min(rnd.choice((46, 70, 96, 128)), end - x)
+            # the piece of the dash inside the glass, if any
+            half = math.sqrt(max(0, (r - 26) ** 2 - (y - cy) ** 2))
+            a, b = max(x, cx - half), min(x + n, cx + half)
+            for p, q in (((x, x + n),) if b <= a else ((x, a), (b, x + n))):
+                # nothing is drawn under the rim
+                p, q = (p, min(q, cx - math.sqrt(max(0, (r + 22) ** 2 - (y - cy) ** 2)))) if q <= cx else (max(p, cx + math.sqrt(max(0, (r + 22) ** 2 - (y - cy) ** 2))), q)
+                if abs(y - cy) >= r + 22:
+                    p, q = x, x + n
+                if q - p > 6:
+                    d.rounded_rectangle([p, y - 4, q, y + 4], radius=4, fill=(*CREAM, 105))
+            if b - a > 8 and half > 0:
+                d.rounded_rectangle([a, y - 14, b, y + 14], radius=14, fill=(*CREAM, 255))
+            x += n + 30
+    for k in range(5):
+        rr = r + 3 * k
+        d.ellipse([cx - rr, cy - rr, cx + rr, cy + rr], outline=(*CREAM, 255 - 30 * k), width=4)
+    ax = math.radians(128)
+    pts = [(cx + (r + 14 + t) * math.cos(ax), cy + (r + 14 + t) * math.sin(ax)) for t in range(0, 226, 9)]
+    ribbon(d, pts, [24 + 20 * i / len(pts) for i in range(len(pts))], (*CREAM, 255))
+    star4(d, cx + r * 0.72, cy - r * 0.72, 84, alpha=230, width=3)
+    return [(cx, cy, r + 40), (512, 520, 360)]
+
+
 # app id -> (painter, the app's colour, a seed for the star field)
 ICONS = {
     "ebook-converter": (galaxy, (232, 176, 90)),
@@ -401,6 +436,7 @@ ICONS = {
     "audio-converter": (pulsar, (255, 122, 200)),
     "video-converter": (blackhole, (77, 200, 255)),
     "mail-converter": (relay, (255, 146, 64)),
+    "scan-to-text": (lens, (180, 224, 80)),
 }
 
 
@@ -443,7 +479,7 @@ if __name__ == "__main__":
         print("saved", out_dir)
         raise SystemExit
     cols = 4
-    sheet = Image.new("RGBA", (400 * cols, 400 * 2 + 2 * 70), (18, 19, 22, 255))
+    sheet = Image.new("RGBA", (400 * cols, 470 * math.ceil(len(icons) / cols)), (18, 19, 22, 255))
     for k, (n, im) in enumerate(icons.items()):
         x, y = (k % cols) * 400, (k // cols) * 470
         sheet.alpha_composite(im.resize((384, 384), Image.LANCZOS), (x + 8, y + 6))

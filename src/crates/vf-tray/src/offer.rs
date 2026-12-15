@@ -205,9 +205,9 @@ mod tests {
         assert!(both.iter().any(|s| s.id == "webp"), "{both:?}");
         // each type is a format the other one could become, but not a format a file already has
         assert!(both.iter().all(|s| s.id != "png" && s.id != "jpg"), "{both:?}");
-        // a picture and a PDF share exactly one output: JPG (the PDF's pages as JPG pictures, the picture as a JPG)
+        // a picture and a PDF share two outputs: JPG (the PDF's pages as pictures) and the text in them
         let mixed = common(&["png".to_owned(), "pdf".to_owned()]);
-        assert_eq!(ids(&mixed), ["jpg"], "{mixed:?}");
+        assert_eq!(ids(&mixed), ["jpg", "txt"], "{mixed:?}");
         // a picture and a sound file share nothing
         let none = common(&["png".to_owned(), "mp3".to_owned()]);
         assert!(none.is_empty(), "{none:?}");

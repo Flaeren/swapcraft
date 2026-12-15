@@ -22,6 +22,7 @@ pub mod mobi;
 pub mod msvideo1;
 pub mod numbers;
 mod numbers_functions;
+pub mod ocr;
 pub mod packs;
 pub mod pdf;
 pub mod pdfmerge;

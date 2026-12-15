@@ -220,6 +220,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "app-scan-to-text"
+version = "0.10.2"
+dependencies = [
+ "eframe",
+ "vf-core",
+ "vf-ui",
+ "winresource",
+]
+
+[[package]]
 name = "app-slides-to-pdf"
 version = "0.10.2"
 dependencies = [

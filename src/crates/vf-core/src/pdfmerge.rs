@@ -10,7 +10,7 @@ use lopdf::{Bookmark, Dictionary, Document, Object, ObjectId};
 /// node, so they are copied onto each page first.
 const INHERITED: [&[u8]; 4] = [b"Resources", b"MediaBox", b"CropBox", b"Rotate"];
 
-fn flatten_inherited(doc: &mut Document) {
+pub(crate) fn flatten_inherited(doc: &mut Document) {
     let ids: Vec<ObjectId> = doc.get_pages().into_values().collect();
     for id in ids {
         let mut found: Vec<(Vec<u8>, Object)> = Vec::new();
