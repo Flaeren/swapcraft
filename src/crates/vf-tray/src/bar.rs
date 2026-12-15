@@ -40,6 +40,10 @@ const TIMER_CONFIRM: usize = 3;
 const TIMER_EXPAND: usize = 4;
 const TIMER_PICK_TIMEOUT: usize = 5;
 const TIMER_FADE: usize = 6;
+/// While files are dragged: where the pointer is, so the bar can thin out around it.
+const TIMER_TRACK: usize = 7;
+/// While the pointer rests on "Hide bar": the progress bar, and the moment it is full.
+const TIMER_DWELL: usize = 8;
 pub const WM_SELECTION: u32 = WM_APP + 1;
 pub const WM_QUEUE: u32 = WM_APP + 2;
 const MOVE_PX: i32 = 8;
@@ -64,6 +68,8 @@ struct State {
     item_hit: Option<bool>,
     /// How long after the pointer started to move the shell's drag picture was first seen (for the log).
     image_at: Option<u128>,
+    /// The bar was sent away with "Hide bar" during this drag: it stays away until the button comes up.
+    dismissed: bool,
     m: BarModel,
 }
 
@@ -78,6 +84,7 @@ static STATE: Mutex<State> = Mutex::new(State {
     press_id: 0,
     item_hit: None,
     image_at: None,
+    dismissed: false,
     m: BarModel::new(),
 });
 
@@ -340,6 +347,7 @@ fn show(hwnd: HWND) {
     unsafe {
         let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
         SetTimer(Some(hwnd), TIMER_ANIM, 15, None);
+        SetTimer(Some(hwnd), TIMER_TRACK, 16, None);
     }
     let s = st();
     gfx::log(&format!("SHOW at ({cx},{cy}) selection={:?} slots={:?}", s.sel_exts, s.m.offer.slots.iter().map(|x| x.label.clone()).collect::<Vec<_>>()));
@@ -351,7 +359,7 @@ fn begin_hide(hwnd: HWND) {
         return;
     }
     unsafe {
-        for t in [TIMER_HIDE, TIMER_ANIM, TIMER_CONFIRM, TIMER_EXPAND, TIMER_PICK_TIMEOUT] {
+        for t in [TIMER_HIDE, TIMER_ANIM, TIMER_CONFIRM, TIMER_EXPAND, TIMER_PICK_TIMEOUT, TIMER_TRACK, TIMER_DWELL] {
             let _ = KillTimer(Some(hwnd), t);
         }
         SetTimer(Some(hwnd), TIMER_FADE, 15, None);
@@ -382,7 +390,7 @@ fn fade_tick(hwnd: HWND) {
 
 fn hide(hwnd: HWND) {
     unsafe {
-        for t in [TIMER_HIDE, TIMER_ANIM, TIMER_CONFIRM, TIMER_EXPAND, TIMER_PICK_TIMEOUT, TIMER_FADE] {
+        for t in [TIMER_HIDE, TIMER_ANIM, TIMER_CONFIRM, TIMER_EXPAND, TIMER_PICK_TIMEOUT, TIMER_FADE, TIMER_TRACK, TIMER_DWELL] {
             let _ = KillTimer(Some(hwnd), t);
         }
         let _ = ShowWindow(hwnd, SW_HIDE);
@@ -412,6 +420,43 @@ fn set_hot(hwnd: HWND, hot: i32) {
         if h.expand_timer {
             SetTimer(Some(hwnd), TIMER_EXPAND, h.expand_ms, None);
         }
+        // resting on "Hide bar" fills its progress; leaving it empties it
+        let _ = KillTimer(Some(hwnd), TIMER_DWELL);
+        if st().m.hide_since.is_some() {
+            SetTimer(Some(hwnd), TIMER_DWELL, 30, None);
+        }
+    }
+}
+
+/// The pointer's place in the bar's bitmap, while a file is being dragged: the bar thins out around it, so the
+/// desktop shows through and a drop there reaches the desktop (a fully clear pixel of a layered window passes the
+/// mouse through). Not over a button, and not once the button is up.
+fn track_tick(hwnd: HWND) {
+    let (shown, fading, pressed) = {
+        let s = st();
+        (s.m.shown, s.m.fade_start.is_some(), s.pressed)
+    };
+    if !shown || fading {
+        return;
+    }
+    let (x, y) = gfx::cursor();
+    let mut r = RECT::default();
+    let _ = unsafe { GetWindowRect(hwnd, &mut r) };
+    let here = if pressed { Some(((x - r.left) as f32, (y - r.top) as f32)) } else { None };
+    if st().m.set_pointer(here) {
+        redraw(hwnd);
+    }
+}
+
+/// One step of the rest on "Hide bar": draw the progress; when it is full, the bar goes away until this drag is over.
+fn dwell_tick(hwnd: HWND) {
+    let due = st().m.hide_due(Instant::now());
+    if due {
+        gfx::log("HIDE BAR: the pointer rested on it");
+        st().dismissed = true;
+        begin_hide(hwnd);
+    } else {
+        redraw(hwnd);
     }
 }
 
@@ -472,7 +517,7 @@ impl IDropTarget_Impl for Target_Impl {
     fn DragOver(&self, _keys: MODIFIERKEYS_FLAGS, pt: &POINTL, effect: *mut DROPEFFECT) -> Result<()> {
         let hot = slot_at(self.hwnd, pt.x, pt.y);
         set_hot(self.hwnd, hot);
-        unsafe { *effect = if hot >= 0 { DROPEFFECT_COPY } else { DROPEFFECT_NONE } };
+        unsafe { *effect = if hot >= 0 && hot != HIDE_HOT { DROPEFFECT_COPY } else { DROPEFFECT_NONE } };
         Ok(())
     }
     fn DragLeave(&self) -> Result<()> {
@@ -557,6 +602,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                     }
                     let mut s = st();
                     s.pressed = true;
+                    s.dismissed = false;
                     s.candidate = client;
                     s.origin = (x, y);
                     s.fg_at_down = under.0 as isize;
@@ -580,6 +626,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                         let mut s = st();
                         s.pressed = false;
                         s.candidate = false;
+                        s.dismissed = false;
                         (s.m.shown, s.m.pick_mode, s.pending_since.take(), s.image_at.take(), s.sel_ready, s.sel_exts.clone())
                     };
                     unsafe {
@@ -595,7 +642,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                     }
                 } else {
                     let mut s = st();
-                    if s.pressed && s.candidate && !s.m.shown && s.pending_since.is_none() {
+                    if s.pressed && s.candidate && !s.dismissed && !s.m.shown && s.pending_since.is_none() {
                         let (x, y) = gfx::cursor();
                         if (x - s.origin.0).abs() >= MOVE_PX || (y - s.origin.1).abs() >= MOVE_PX {
                             s.pending_since = Some(Instant::now());
@@ -641,6 +688,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             if st().m.pick_mode {
                 let (x, y) = (lp.0 as i16 as i32 as f32, (lp.0 >> 16) as i16 as i32 as f32);
                 let id = view().hit(x, y);
+                if id == HIDE_HOT {
+                    begin_hide(hwnd);
+                    return LRESULT(0);
+                }
                 let chosen = st().m.click_pick(id);
                 if let Some((slot, files)) = chosen {
                     let taken = queue::submit(&files, &slot.id, &slot.label);
@@ -665,6 +716,8 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             match wp.0 {
                 TIMER_HIDE | TIMER_PICK_TIMEOUT => begin_hide(hwnd),
                 TIMER_FADE => fade_tick(hwnd),
+                TIMER_TRACK => track_tick(hwnd),
+                TIMER_DWELL => dwell_tick(hwnd),
                 TIMER_EXPAND => {
                     unsafe {
                         let _ = KillTimer(Some(hwnd), TIMER_EXPAND);
@@ -827,7 +880,7 @@ pub fn render_png(path: &str, ext: &str, missing_from: Option<usize>) {
         }
     }
     let expanded = !o.more.is_empty();
-    let v = View { scale: 1.0, h: 720, hot: -1, offer: o, expanded, pick: false, accepted: None, choice: false };
+    let v = View { scale: 1.0, h: 720, hot: -1, offer: o, expanded, pick: false, accepted: None, choice: false, hide_progress: 0.0, smoke: None };
     let _ = render(&v).save_png(path);
 }
 

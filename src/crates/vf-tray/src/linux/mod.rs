@@ -30,7 +30,7 @@ use x11rb::protocol::xproto::*;
 use x11rb::rust_connection::RustConnection;
 use x11rb::wrapper::ConnectionExt as _;
 
-use crate::bar_view::{View, missing_word, render};
+use crate::bar_view::{HIDE_HOT, View, missing_word, render};
 use crate::card_view::{self, BTN_CANCEL, BTN_CLEAR, BTN_OPEN};
 use crate::draw::{self, Mon, Rect};
 use crate::glow::{Glow, Tick};
@@ -97,6 +97,10 @@ enum Timer {
     Fade,
     Glow,
     Card,
+    /// While files are dragged: where the pointer is, so the bar can thin out around it.
+    Track,
+    /// While the pointer rests on "Hide bar".
+    Dwell,
 }
 
 /// A top-level window of ours that the window manager leaves alone, with what it takes to draw into it.
@@ -133,6 +137,8 @@ struct App {
     timers: Vec<(Timer, Instant)>,
     // the drag in progress
     drag: bool,
+    /// The bar was sent away with "Hide bar": it stays away until this drag is over.
+    dismissed: bool,
     sel_ready: bool,
     sel_exts: Vec<String>,
     /// A drop was made and the files are being asked for: the drag's source, and the format that was under the pointer.
@@ -207,6 +213,7 @@ impl App {
             watcher: Watcher::new(),
             timers: Vec::new(),
             drag: false,
+            dismissed: false,
             sel_ready: false,
             sel_exts: Vec::new(),
             drop_pending: None,
@@ -388,6 +395,18 @@ impl App {
         if resized || true {
             let _ = self.put(&s, &pm);
         }
+        // Only the buttons answer the pointer: everywhere else a drag goes through to the window below, so a file can
+        // be let go on the desktop right where the bar is drawn.
+        let rects: Vec<Rectangle> = v
+            .buttons()
+            .iter()
+            .map(|&(bx, by, bw, bh)| {
+                let pad = 3.0 * v.scale;
+                let (x0, y0) = ((bx - pad).floor().max(0.0), (by - pad).floor().max(0.0));
+                Rectangle { x: x0 as i16, y: y0 as i16, width: (bx + bw + pad - x0).ceil() as u16, height: (by + bh + pad - y0).ceil() as u16 }
+            })
+            .collect();
+        let _ = self.conn.shape_rectangles(shape::SO::SET, shape::SK::INPUT, ClipOrdering::UNSORTED, s.win, 0, 0, &rects);
         self.set_opacity(s.win, alpha);
         let _ = self.conn.flush();
         self.bar = Some(s);
@@ -416,6 +435,7 @@ impl App {
         }
         self.paint_bar(255, 0);
         self.set_timer(Timer::Anim, 15);
+        self.set_timer(Timer::Track, 16);
         let exts = self.sel_exts.clone();
         log(&format!("SHOW at ({px},{py}) selection={exts:?} slots={:?}", self.m.offer.slots.iter().map(|x| x.label.clone()).collect::<Vec<_>>()));
     }
@@ -424,7 +444,7 @@ impl App {
         if !self.m.begin_fade(Instant::now()) {
             return;
         }
-        for t in [Timer::Hide, Timer::Anim, Timer::Expand, Timer::PickTimeout, Timer::ShowFallback] {
+        for t in [Timer::Hide, Timer::Anim, Timer::Expand, Timer::PickTimeout, Timer::ShowFallback, Timer::Track, Timer::Dwell] {
             self.kill_timer(t);
         }
         self.set_timer(Timer::Fade, 15);
@@ -442,7 +462,7 @@ impl App {
     }
 
     fn hide_bar(&mut self) {
-        for t in [Timer::Hide, Timer::Anim, Timer::Expand, Timer::PickTimeout, Timer::Fade, Timer::ShowFallback] {
+        for t in [Timer::Hide, Timer::Anim, Timer::Expand, Timer::PickTimeout, Timer::Fade, Timer::ShowFallback, Timer::Track, Timer::Dwell] {
             self.kill_timer(t);
         }
         if let Some(mut s) = self.bar.take() {
@@ -481,6 +501,39 @@ impl App {
         if h.expand_timer {
             self.set_timer(Timer::Expand, h.expand_ms as u64);
         }
+        // resting on "Hide bar" fills its progress; leaving it empties it
+        self.kill_timer(Timer::Dwell);
+        if self.m.hide_since.is_some() {
+            self.set_timer(Timer::Dwell, 30);
+        }
+    }
+
+    /// The pointer's place on the bar while a file is dragged: the bar thins out around it (where there is no button).
+    fn track_tick(&mut self) {
+        if !self.m.shown || self.m.fade_start.is_some() {
+            return;
+        }
+        let (px, py, button) = self.pointer().unwrap_or((0, 0, false));
+        let here = match (&self.bar, button) {
+            (Some(s), true) => Some(((px - s.x) as f32, (py - s.y) as f32)),
+            _ => None,
+        };
+        if self.m.set_pointer(here) {
+            self.redraw_bar();
+        }
+        self.set_timer(Timer::Track, 16);
+    }
+
+    /// One step of the rest on "Hide bar"; when it is full the bar goes away until this drag is over.
+    fn dwell_tick(&mut self) {
+        if self.m.hide_due(Instant::now()) {
+            log("HIDE BAR: the pointer rested on it");
+            self.dismissed = true;
+            self.begin_hide();
+        } else if self.m.hide_since.is_some() {
+            self.redraw_bar();
+            self.set_timer(Timer::Dwell, 30);
+        }
     }
 
     fn expand(&mut self) {
@@ -504,7 +557,7 @@ impl App {
     fn on_selection_owner(&mut self, owner: Window) {
         if owner != 0 && owner != self.ctl {
             let (_, _, button) = self.pointer().unwrap_or((0, 0, false));
-            if !button || self.drag {
+            if !button || self.drag || self.dismissed {
                 return;
             }
             self.drag = true;
@@ -519,6 +572,7 @@ impl App {
         } else if owner == 0 {
             // the drag is over without a drop on us: take the bar away unless a click is waited for
             self.drag = false;
+            self.dismissed = false;
             self.kill_timer(Timer::ShowFallback);
             if self.m.shown && !self.m.pick_mode && self.m.accepted.is_none() && self.drop_pending.is_none() {
                 self.set_timer(Timer::Hide, 350);
@@ -605,7 +659,7 @@ impl App {
             let (x, y) = ((d[2] >> 16) as i32, (d[2] & 0xffff) as i32);
             let hot = self.hot_at(x, y);
             self.set_hot(hot);
-            self.send_status(d[0], hot >= 0);
+            self.send_status(d[0], hot >= 0 && hot != HIDE_HOT);
         } else if e.type_ == a.xdnd_leave {
             self.set_hot(-1);
         } else if e.type_ == a.xdnd_drop {
@@ -660,6 +714,10 @@ impl App {
             return;
         }
         let id = self.bar_view().hit(x as f32, y as f32);
+        if id == HIDE_HOT {
+            self.begin_hide();
+            return;
+        }
         if let Some((slot, files)) = self.m.click_pick(id) {
             let taken = queue::submit(&files, &slot.id, &slot.label);
             log(&format!("PICK label={} files={} taken={taken}", slot.label, files.len()));
@@ -941,6 +999,8 @@ impl App {
             Timer::Anim => self.anim_tick(),
             Timer::Expand => self.expand(),
             Timer::Fade => self.fade_tick(),
+            Timer::Track => self.track_tick(),
+            Timer::Dwell => self.dwell_tick(),
             Timer::Glow => self.glow_tick(),
             Timer::Card => {
                 self.card_phase += 0.03;

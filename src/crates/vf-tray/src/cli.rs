@@ -38,8 +38,16 @@ pub fn render_command(args: &[String]) -> bool {
                 }
             }
             let expanded = !o.more.is_empty();
-            let v = View { scale: 1.0, h: 720, hot: -1, offer: o, expanded, pick: false, accepted: None, choice: false };
+            let v = View { scale: 1.0, h: 720, hot: -1, offer: o, expanded, pick: false, accepted: None, choice: false, hide_progress: 0.0, smoke: None };
             let _ = render(&v).save_png(path(1, "bar.png"));
+        }
+        Some("--render-smoke") => {
+            // --render-smoke <png> <ext> <x> <y> [hide-progress]: the bar thinned out around a pointer at x,y
+            let ext = path(2, "docx");
+            let num = |i: usize, d: f32| args.get(i).and_then(|s| s.parse::<f32>().ok()).unwrap_or(d);
+            let o = offer::offer(&[ext]);
+            let v = View { scale: 1.0, h: 720, hot: -1, offer: o, expanded: false, pick: false, accepted: None, choice: false, hide_progress: num(5, 0.0), smoke: Some((num(3, 60.0), num(4, 100.0))) };
+            let _ = render(&v).save_png(path(1, "smoke.png"));
         }
         Some("--render-choice") => {
             let _ = render(&crate::bar_view::choice_demo()).save_png(path(1, "choice.png"));

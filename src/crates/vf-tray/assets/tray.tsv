@@ -39,3 +39,4 @@ tray.ready_one	{name} is ready. Click to see it in its folder.	{name} è pronto.
 tray.ready_many	{n} files converted. Click to see them in the folder.	{n} file convertiti. Clicca per vederli nella cartella.	{n} archivos convertidos. Haz clic para verlos en la carpeta.	{n} fichiers convertis. Cliquez pour les voir dans le dossier.	{n} Dateien umgewandelt. Klicken, um sie im Ordner zu sehen.
 tray.menu_queue	Show the queue	Mostra la coda	Mostrar la cola	Afficher la file	Warteschlange zeigen
 tray.menu_quit	Quit SwapCraft	Esci da SwapCraft	Salir de SwapCraft	Quitter SwapCraft	SwapCraft beenden
+tray.hide_bar	HIDE BAR	NASCONDI BARRA	OCULTAR BARRA	MASQUER LA BARRE	LEISTE AUSBLENDEN

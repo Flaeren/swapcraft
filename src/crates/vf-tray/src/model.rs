@@ -6,7 +6,7 @@
 use std::path::PathBuf;
 use std::time::Instant;
 
-use crate::bar_view::{BAR_W, View};
+use crate::bar_view::{BAR_W, HIDE_DWELL_MS, HIDE_HOT, View};
 use crate::draw::Mon;
 use crate::offer::{self, CHIP_BASE, CHOICE_AFTER_MS, Offer, Slot};
 
@@ -48,6 +48,10 @@ pub struct BarModel {
     pub anim_start: Option<Instant>,
     /// Set while the bar fades out (see `begin_fade`).
     pub fade_start: Option<Instant>,
+    /// The pointer on "Hide bar" since this moment (cleared as soon as it leaves).
+    pub hide_since: Option<Instant>,
+    /// Where the pointer is in the bar's bitmap while files are dragged over it, so the bar can thin out around it.
+    pub pointer: Option<(f32, f32)>,
 }
 
 /// What a hover changed.
@@ -98,6 +102,8 @@ impl BarModel {
             top: 0,
             anim_start: None,
             fade_start: None,
+            hide_since: None,
+            pointer: None,
         }
     }
 
@@ -112,7 +118,43 @@ impl BarModel {
         if !self.sub.is_empty() {
             offer.more = self.sub.clone();
         }
-        View { scale: self.scale(), h: self.height, hot: self.hot, expanded: self.expanded && !offer.more.is_empty(), offer, pick: self.pick_mode, accepted: self.accepted, choice: !self.sub.is_empty() }
+        let smoke = if self.pick_mode || self.accepted.is_some() { None } else { self.pointer };
+        View {
+            scale: self.scale(),
+            h: self.height,
+            hot: self.hot,
+            expanded: self.expanded && !offer.more.is_empty(),
+            offer,
+            pick: self.pick_mode,
+            accepted: self.accepted,
+            choice: !self.sub.is_empty(),
+            hide_progress: self.hide_progress(Instant::now()),
+            smoke,
+        }
+    }
+
+    /// How far the pointer's rest on "Hide bar" has come (0..1).
+    pub fn hide_progress(&self, now: Instant) -> f32 {
+        self.hide_since.map_or(0.0, |t| (now.saturating_duration_since(t).as_millis() as f32 / HIDE_DWELL_MS as f32).min(1.0))
+    }
+
+    /// The pointer has rested long enough on "Hide bar".
+    pub fn hide_due(&self, now: Instant) -> bool {
+        self.hide_since.is_some() && self.hide_progress(now) >= 1.0
+    }
+
+    /// The pointer is at `p` in the bar's bitmap (`None`: it is not being dragged over the bar any more). True when the
+    /// picture needs to be drawn again: it moved enough to matter while it can be seen.
+    pub fn set_pointer(&mut self, p: Option<(f32, f32)>) -> bool {
+        let moved = match (self.pointer, p) {
+            (Some(a), Some(b)) => (a.0 - b.0).abs() >= 2.0 || (a.1 - b.1).abs() >= 2.0,
+            (None, None) => false,
+            _ => true,
+        };
+        if moved {
+            self.pointer = p;
+        }
+        moved && !self.pick_mode && self.accepted.is_none()
     }
 
     /// The slots of the open panel: the PDF choice, or the "More" list.
@@ -163,6 +205,8 @@ impl BarModel {
         self.pick_paths.clear();
         self.anim_start = None;
         self.fade_start = None;
+        self.hide_since = None;
+        self.pointer = None;
         self.offer = Offer::default();
     }
 
@@ -187,6 +231,9 @@ impl BarModel {
     /// The pointer is over `hot` (see the field). Tells what to do about the timer that opens the list.
     pub fn hover(&mut self, hot: i32) -> Hover {
         let changed = std::mem::replace(&mut self.hot, hot) != hot;
+        if changed {
+            self.hide_since = if hot == HIDE_HOT { Some(Instant::now()) } else { None };
+        }
         if !changed {
             return Hover { changed: false, expand_timer: false, expand_ms: 0 };
         }
@@ -285,6 +332,7 @@ impl Default for BarModel {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::bar_view::HIDE_HOT;
     use crate::draw::Rect;
     use std::time::Duration;
 
@@ -502,6 +550,48 @@ mod tests {
         // showing again cancels the fade
         m.begin_show(&mon(), false, true, t0);
         assert!(m.fade(t0).is_none() && m.shown);
+    }
+
+    #[test]
+    fn resting_on_hide_bar_fills_its_progress_and_leaving_it_empties_it() {
+        let mut m = with_offer(&["png"]);
+        m.begin_show(&mon(), false, true, Instant::now());
+        let t0 = Instant::now();
+        assert!(m.hide_since.is_none() && !m.hide_due(t0));
+        m.hover(HIDE_HOT);
+        let since = m.hide_since.expect("the rest has begun");
+        assert!(m.hide_progress(since + Duration::from_millis(750)) > 0.4 && m.hide_progress(since + Duration::from_millis(750)) < 0.6);
+        assert!(!m.hide_due(since + Duration::from_millis(1400)));
+        assert!(m.hide_due(since + Duration::from_millis(1600)), "about a second and a half");
+        // staying on it does not restart the count; leaving does
+        m.hover(HIDE_HOT);
+        assert_eq!(m.hide_since, Some(since));
+        m.hover(-1);
+        assert!(m.hide_since.is_none() && m.hide_progress(since + Duration::from_secs(5)) == 0.0);
+    }
+
+    #[test]
+    fn a_drop_on_hide_bar_does_nothing_and_it_never_offers_a_copy() {
+        let mut m = with_offer(&["png"]);
+        m.begin_show(&mon(), false, true, Instant::now());
+        assert_eq!(m.drop_on(HIDE_HOT, vec![PathBuf::from("a.png")]), Drop::Nothing);
+        assert!(!m.hover(HIDE_HOT).expand_timer, "no list or choice opens under it");
+    }
+
+    #[test]
+    fn the_pointer_thins_the_bar_only_while_it_can_be_seen_and_only_when_it_moved() {
+        let mut m = with_offer(&["png"]);
+        m.begin_show(&mon(), false, true, Instant::now());
+        assert!(m.set_pointer(Some((10.0, 10.0))), "first sighting");
+        assert!(!m.set_pointer(Some((11.0, 10.0))), "a pixel is not worth a new picture");
+        assert!(m.set_pointer(Some((14.0, 10.0))));
+        assert_eq!(m.view().smoke, Some((14.0, 10.0)));
+        assert!(m.set_pointer(None) && m.view().smoke.is_none());
+        m.set_pointer(Some((5.0, 5.0)));
+        m.pick_mode = true;
+        assert!(m.view().smoke.is_none(), "waiting for a click: the bar is plain");
+        m.reset();
+        assert!(m.pointer.is_none() && m.hide_since.is_none());
     }
 
     #[test]
