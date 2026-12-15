@@ -4,6 +4,10 @@ All notable changes to SwapCraft (formerly voidflare) are listed here. The forma
 
 ## [Unreleased]
 
+### Fixed
+
+- **The drop bar picks up an update at once.** After the hub updated itself, the drop bar that was already running stayed the old version until the next sign-in, so a fix to the bar seemed not to have arrived. The hub now restarts a running drop bar when it restarts into the new version.
+
 ## [0.10.2] - 2026-12-15
 
 ### Fixed

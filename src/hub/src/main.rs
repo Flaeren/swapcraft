@@ -1848,7 +1848,26 @@ fn tidy_folder() {
     }
 }
 
+/// After an update the drop bar that is running is still the old program (the file was replaced, the process was
+/// not): without this it keeps the old behaviour until the next sign-in. It is asked to quit and the one that came
+/// with the update takes its place. Not running: nothing to do.
+fn restart_tray(exe: &std::path::Path) {
+    if !vf_core::tray::running() {
+        return;
+    }
+    let Some(tray) = vf_core::tray::exe_beside(exe) else { return };
+    vf_core::tray::stop();
+    for _ in 0..50 {
+        if !vf_core::tray::running() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let _ = vf_core::tray::start(&tray);
+}
+
 fn restart_into(exe: &std::path::Path) {
+    restart_tray(exe);
     let mut cmd = Command::new(exe);
     // this hub is still listening for later starts until it exits: the new one must not hand itself over to it
     cmd.env("VOIDFLARE_MULTI", "1");
