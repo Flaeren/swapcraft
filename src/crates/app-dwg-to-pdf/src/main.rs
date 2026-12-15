@@ -36,6 +36,7 @@ struct DwgApp {
     include_model: bool,
     paper: usize,
     crop: bool,
+    hide_codes: bool,
     recursive: bool,
     beside: bool,
     out_dir: String,
@@ -66,6 +67,8 @@ impl DwgApp {
             paper: 0,
             // off: it also drops isolated tables and legends that can matter
             crop: false,
+            // off: they are part of the drawing, and one may be looking for them
+            hide_codes: false,
             recursive: true,
             beside: true,
             out_dir: shell::documents_dir(),
@@ -102,7 +105,8 @@ impl DwgApp {
             return;
         }
         let dest = if self.beside { Destination::Beside } else { Destination::Folder(PathBuf::from(self.out_dir.trim())) };
-        let (mode, opts, crop) = (self.mode, SheetOptions { include_model: self.include_model, merge: self.merge }, self.crop);
+        let hide_codes = self.hide_codes;
+        let (mode, opts, crop) = (self.mode, SheetOptions { include_model: self.include_model, merge: self.merge, hide_codes }, self.crop);
         let (label, long_side) = SIZES[self.paper];
         let items: Vec<Item> = self
             .files
@@ -114,7 +118,7 @@ impl DwgApp {
                     Mode::Sheets => Box::new(move |notify| dwg::convert_sheets(&cli, &source, &out_dir, opts, notify)),
                     Mode::Whole => {
                         let paper = label.split(' ').next().unwrap_or(label).to_owned();
-                        Box::new(move |notify| dwg::convert_whole(&cli, &source, &out_dir, long_side, crop, &paper, notify))
+                        Box::new(move |notify| dwg::convert_whole(&cli, &source, &out_dir, long_side, crop, hide_codes, &paper, notify))
                     }
                 };
                 Item { label: name, source: src.clone(), run }
@@ -197,6 +201,7 @@ impl DwgApp {
             });
         });
         ui.add_space(6.0);
+        ui.checkbox(&mut self.hide_codes, t("app.hide_codes"));
         ui.checkbox(&mut self.recursive, t("ui.opt_recursive"));
 
         shell::destination(ui, tk, &mut self.beside, &mut self.out_dir);

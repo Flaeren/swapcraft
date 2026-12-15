@@ -253,8 +253,8 @@ fn run_with(job: Job, cli: PathBuf, source: &Path, out_dir: &Path, note: &dyn Fn
             let spec = Spec { cli, out_ext: out_ext.to_owned(), extra_args: vec![], env: vec![] };
             crate::ocr::convert_noted(&spec, source, out_dir, note)
         }
-        Job::DwgMerged => dwg::convert_sheets(&cli, source, out_dir, SheetOptions { include_model: false, merge: true }, note),
-        Job::DwgWhole => dwg::convert_whole(&cli, source, out_dir, 420.0, true, "A3", note),
+        Job::DwgMerged => dwg::convert_sheets(&cli, source, out_dir, SheetOptions { include_model: false, merge: true, hide_codes: false }, note),
+        Job::DwgWhole => dwg::convert_whole(&cli, source, out_dir, 420.0, true, false, "A3", note),
     }
 }
 

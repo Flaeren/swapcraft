@@ -166,6 +166,14 @@ pub fn put_drawings(src: &Path, marks: &[String], drawings: &[std::path::PathBuf
                 doc.objects.insert(id, object);
             }
         }
+        // the link that marked the page goes from the file too: the document's structure (WordCraft 0.21) still names it
+        let notes: Vec<ObjectId> = match doc.get_dictionary(page).ok().and_then(|d| d.get(b"Annots").ok()).and_then(|a| doc.dereference(a).ok()) {
+            Some((_, Object::Array(list))) => list.iter().filter_map(|o| o.as_reference().ok()).collect(),
+            _ => Vec::new(),
+        };
+        for id in notes {
+            doc.objects.insert(id, Object::Null);
+        }
         let Ok(Object::Dictionary(target)) = doc.get_object_mut(page) else { return Err("a page cannot be changed".to_owned()) };
         for key in [b"Annots".as_slice(), b"CropBox", b"Rotate", b"Group"] {
             target.remove(key);

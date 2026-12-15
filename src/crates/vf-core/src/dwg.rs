@@ -3,8 +3,10 @@
 //!
 //! Notes on the whole-drawing mode, all found by testing the engine (the old Python version's notes are gone with it):
 //! line weights are off (at this scale one pen width swamps the geometry); the paper is the A size whose
-//! result lands closest to the wanted long side; the page box is then cut to the drawing. Scaling the
-//! page afterwards is NOT done: it makes the content stream huge.
+//! result lands closest to the wanted long side; the page box is then cut to the ink that is on the page (measured
+//! there: the extents the engine reports are not always the ones it prints). Scaling the
+//! page afterwards is NOT done: it makes the content stream huge. Every page then goes through `pdfslim`, which
+//! makes it several times lighter.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -15,6 +17,7 @@ use serde_json::{Value, json};
 
 use crate::job::{deliver, run_capture, run_command, scratch_dir, unique_path};
 use crate::pdfmerge::{crop_first_page, merge_with_bookmarks};
+use crate::pdfslim::{slim_file, uses_font};
 use crate::tf;
 
 /// Wanted long side of the finished page in mm (the export is vector: this only sets the page size).
@@ -25,6 +28,11 @@ const PAPERS: [(&str, f64, f64); 5] =
 /// Device margin on every side of the "CADCraft PDF" plotter.
 const MARGIN: f64 = 5.0;
 const PT_PER_MM: f64 = 72.0 / 25.4;
+/// The narrow font built into our CADCraft (`vendor/cadcraft-fonts`): it stands in for a font that the drawing names
+/// and this PC lacks. The engine's own stand-in is a wide one drawn with thin lines, and on a plan written in a
+/// narrow font the words ran over one another. An engine without it falls back on its own.
+const STAND_IN: &str = "PT Sans Narrow";
+const STAND_IN_PS: &str = "PTSans-Narrow";
 
 #[derive(Clone, Copy, Debug)]
 pub struct SheetOptions {
@@ -32,6 +40,8 @@ pub struct SheetOptions {
     pub include_model: bool,
     /// One PDF for the drawing (otherwise one per sheet, in a folder).
     pub merge: bool,
+    /// Leave out the machine codes (`8-4-4-4-12`) some programs write over the drawing.
+    pub hide_codes: bool,
 }
 
 struct Sheet {
@@ -41,7 +51,7 @@ struct Sheet {
 
 fn cadcraft(cli: &Path, dwg: &Path, cmds: &[String]) -> Command {
     let mut cmd = Command::new(cli);
-    cmd.arg("run").arg(dwg);
+    cmd.env("CADCRAFT_FONTALT", STAND_IN).arg("run").arg(dwg);
     for c in cmds {
         cmd.arg("--cmd").arg(c);
     }
@@ -69,9 +79,9 @@ fn is_drawing(dwg: &Path) -> Result<(), String> {
     if ok { Ok(()) } else { Err(crate::t("dwg.not_a_drawing")) }
 }
 
-fn publish(cli: &Path, dwg: &Path, tmp: &Path) -> Result<Vec<Sheet>, String> {
+fn publish(cli: &Path, dwg: &Path, tmp: &Path, layouts: &[String]) -> Result<Vec<Sheet>, String> {
     let target = forward(&tmp.join("sheet.pdf"));
-    let mut cmd = cadcraft(cli, dwg, &[format!("publish {}", json!({ "path": target }))]);
+    let mut cmd = cadcraft(cli, dwg, &[format!("publish {}", json!({ "path": target, "layouts": layouts }))]);
     let out = run_capture(&mut cmd, tmp)?;
     let sheets = json_lines(&out)
         .into_iter()
@@ -94,13 +104,25 @@ pub fn convert_sheets(cli: &Path, dwg: &Path, out_dir: &Path, opts: SheetOptions
 }
 
 fn sheets_in(tmp: &Path, cli: &Path, dwg: &Path, out_dir: &Path, opts: SheetOptions, notify: &dyn Fn(String)) -> Result<PathBuf, String> {
-    let mut sheets = publish(cli, dwg, tmp)?;
-    if sheets.iter().any(|s| s.layout != "Model") && !opts.include_model {
-        sheets.retain(|s| s.layout != "Model");
+    let model = || vec!["Model".to_owned()];
+    let mut wanted = layouts(cli, dwg, tmp)?;
+    if wanted.is_empty() || opts.include_model {
+        wanted.extend(model());
+    }
+    let mut codes = 0;
+    let mut sheets = drawn(publish(cli, dwg, tmp, &wanted)?, opts.hide_codes, &mut codes)?;
+    let empty = wanted.len() - sheets.len();
+    // sheets nobody ever filled in: the drawing is in the Model space, and that is what one wants to see
+    if sheets.is_empty() && !wanted.iter().any(|l| l == "Model") {
+        sheets = drawn(publish(cli, dwg, tmp, &model())?, opts.hide_codes, &mut codes)?;
     }
     if sheets.is_empty() {
         return Err(crate::t("dwg.no_sheets"));
     }
+    if empty > 0 {
+        notify(tf("dwg.empty_note", &[("n", &empty.to_string())]));
+    }
+    said_of_the_pages(sheets.iter().map(|s| s.path.as_path()), codes, notify);
     notify(tf("dwg.sheets_note", &[("n", &sheets.len().to_string())]));
     let stem = dwg.file_stem().and_then(|s| s.to_str()).unwrap_or("drawing").to_owned();
     if opts.merge || sheets.len() == 1 {
@@ -123,19 +145,53 @@ fn sheets_in(tmp: &Path, cli: &Path, dwg: &Path, out_dir: &Path, opts: SheetOpti
     Ok(folder)
 }
 
+/// The sheets with something on them, made lighter.
+fn drawn(sheets: Vec<Sheet>, hide_codes: bool, codes: &mut usize) -> Result<Vec<Sheet>, String> {
+    let mut out = Vec::with_capacity(sheets.len());
+    for s in sheets {
+        let stats = slim_file(&s.path, hide_codes)?;
+        *codes += stats.codes;
+        if stats.drawn {
+            out.push(s);
+        }
+    }
+    Ok(out)
+}
+
+/// What the reader should know about the pages: a font that is not the drawing's own, texts left out.
+fn said_of_the_pages<'a>(mut pages: impl Iterator<Item = &'a Path>, codes: usize, notify: &dyn Fn(String)) {
+    if pages.any(|p| uses_font(p, STAND_IN_PS)) {
+        notify(crate::t("dwg.font_note"));
+    }
+    if codes > 0 {
+        notify(tf("dwg.codes_note", &[("n", &codes.to_string())]));
+    }
+}
+
 type Extents = (f64, f64, f64, f64);
 
-fn extents(cli: &Path, dwg: &Path, tmp: &Path) -> Result<Extents, String> {
+fn info(cli: &Path, dwg: &Path, tmp: &Path) -> Result<Value, String> {
     let mut cmd = Command::new(cli);
     cmd.arg("info").arg(dwg);
     let out = run_capture(&mut cmd, tmp)?;
-    let v: Value = serde_json::from_str(out.trim()).map_err(|e| format!("info: {e}"))?;
+    serde_json::from_str(out.trim()).map_err(|e| format!("info: {e}"))
+}
+
+/// The names of the drawing's sheets, the Model space not among them.
+fn layouts(cli: &Path, dwg: &Path, tmp: &Path) -> Result<Vec<String>, String> {
+    let v = info(cli, dwg, tmp)?;
+    let names = v["layouts"].as_array().ok_or("the engine reported no sheets")?;
+    Ok(names.iter().filter_map(Value::as_str).filter(|n| !n.eq_ignore_ascii_case("model")).map(str::to_owned).collect())
+}
+
+fn extents(cli: &Path, dwg: &Path, tmp: &Path) -> Result<Extents, String> {
+    let v = info(cli, dwg, tmp)?;
     let n = |a: usize, b: usize| v["extents"][a][b].as_f64().ok_or_else(|| "the drawing reports no extents".to_owned());
     Ok((n(0, 0)?, n(0, 1)?, n(1, 0)?, n(1, 1)?))
 }
 
-/// Export geometry for `fit` on a paper in the drawing's orientation: page size (mm), scale (mm per
-/// drawing unit) and the origin of the drawing on the page.
+/// Where a window of `ew` x `eh` units lands on a paper in its orientation, printed to fit and centred: page size
+/// (mm), scale (mm per drawing unit) and the window's corner on the page.
 fn fit(ew: f64, eh: f64, paper: (&str, f64, f64)) -> (f64, f64, f64, f64, f64) {
     let (_, short, long) = paper;
     let (pw, ph) = if ew >= eh { (long, short) } else { (short, long) };
@@ -166,8 +222,9 @@ fn rep_point(e: &Value) -> Option<(f64, f64)> {
 }
 
 /// Where the drawing really is: the box of the grid cells (1/80 of the visible extents) that hold at
-/// least 5 entities, plus 5% around, clamped to the extents. Only entities inside the extents count.
-/// If more than 1% of the entities would fall outside the area is not clearly separated: no crop.
+/// least 5 entities, plus 5% around. Only entities inside the extents count.
+/// If more than 1% of the entities would fall outside the area is not clearly separated: no crop. None either when
+/// nothing would be left out: the page is cut to its ink anyway.
 fn content_window(cli: &Path, dwg: &Path, tmp: &Path, ext: Extents) -> Result<Option<(Extents, usize)>, String> {
     let mut cmd = cadcraft(cli, dwg, &[format!("entities {}", json!({ "limit": 10_000_000 }))]);
     let out = run_capture(&mut cmd, tmp)?;
@@ -198,32 +255,34 @@ fn content_window(cli: &Path, dwg: &Path, tmp: &Path, ext: Extents) -> Result<Op
     let (bx0, by0) = (ext.0 + cx0 as f64 * cell, ext.1 + cy0 as f64 * cell);
     let (bx1, by1) = (ext.0 + (cx1 + 1) as f64 * cell, ext.1 + (cy1 + 1) as f64 * cell);
     let pad = 0.05 * (bx1 - bx0).max(by1 - by0);
-    let win = ((bx0 - pad).max(ext.0), (by0 - pad).max(ext.1), (bx1 + pad).min(ext.2), (by1 + pad).min(ext.3));
+    let win = (bx0 - pad, by0 - pad, bx1 + pad, by1 + pad);
     if win.2 - win.0 <= 0.0 || win.3 - win.1 <= 0.0 {
         return Ok(None);
     }
     let left_out = pts.iter().filter(|(x, y)| !(win.0 <= *x && *x <= win.2 && win.1 <= *y && *y <= win.3)).count();
-    if left_out as f64 > 0.01 * pts.len() as f64 {
+    if left_out == 0 || left_out as f64 > 0.01 * pts.len() as f64 {
         return Ok(None);
     }
     Ok(Some((win, left_out)))
 }
 
 /// The whole drawing (Model space) on ONE page with the drawing's proportions. `paper_label` is only
-/// used in the log line.
+/// used in the log line; `hide_codes` as in `SheetOptions`.
+#[allow(clippy::too_many_arguments)]
 pub fn convert_whole(
-    cli: &Path, dwg: &Path, out_dir: &Path, long_side_mm: f64, crop: bool, paper_label: &str, notify: &dyn Fn(String),
+    cli: &Path, dwg: &Path, out_dir: &Path, long_side_mm: f64, crop: bool, hide_codes: bool, paper_label: &str, notify: &dyn Fn(String),
 ) -> Result<PathBuf, String> {
     is_drawing(dwg)?;
     let tmp = scratch_dir().map_err(|e| e.to_string())?;
-    let result = whole_in(&tmp, cli, dwg, out_dir, long_side_mm, crop, paper_label, notify);
+    let result = whole_in(&tmp, cli, dwg, out_dir, long_side_mm, crop, hide_codes, paper_label, notify);
     let _ = fs::remove_dir_all(&tmp);
     result
 }
 
 #[allow(clippy::too_many_arguments)]
 fn whole_in(
-    tmp: &Path, cli: &Path, dwg: &Path, out_dir: &Path, long_side_mm: f64, crop: bool, paper_label: &str, notify: &dyn Fn(String),
+    tmp: &Path, cli: &Path, dwg: &Path, out_dir: &Path, long_side_mm: f64, crop: bool, hide_codes: bool, paper_label: &str,
+    notify: &dyn Fn(String),
 ) -> Result<PathBuf, String> {
     let ext = extents(cli, dwg, tmp)?;
     let (ew, eh) = (ext.2 - ext.0, ext.3 - ext.1);
@@ -231,8 +290,10 @@ fn whole_in(
         return Err(crate::t("dwg.no_sheets"));
     }
     let window = if crop { content_window(cli, dwg, tmp, ext)? } else { None };
+    // the whole page is the crop's when there is one: no need of a bigger sheet around it
     let (win, left_out) = window.unwrap_or((ext, 0));
-    let crop_long = (win.2 - win.0).max(win.3 - win.1);
+    let (ew, eh) = (win.2 - win.0, win.3 - win.1);
+    let crop_long = ew.max(eh);
 
     let paper = *PAPERS
         .iter()
@@ -244,26 +305,37 @@ fn whole_in(
         .expect("papers are not empty");
     let (pw, ph, s, ox, oy) = fit(ew, eh, paper);
     let model = tmp.join("model.pdf");
-    let export = json!({
+    let mut export = json!({
         "path": forward(&model), "layout": "Model", "paper": paper.0,
-        "landscape": ew >= eh, "fit": true, "lineweights": false,
+        "landscape": ew >= eh, "fit": true, "center": true, "lineweights": false, "margins": [MARGIN, MARGIN, MARGIN, MARGIN],
     });
+    if window.is_some() {
+        export["plotArea"] = json!("window");
+        export["window"] = json!([[win.0, win.1], [win.2, win.3]]);
+    }
     let mut cmd = cadcraft(cli, dwg, &[format!("exportpdf {export}")]);
     run_command(&mut cmd, tmp)?;
     if !model.is_file() {
         return Err(crate::t("dwg.export_failed"));
     }
+    let stats = slim_file(&model, hide_codes)?;
 
-    let pad = 0.01 * crop_long * s; // mm of breathing room around the drawing
-    let left = (ox + (win.0 - ext.0) * s - pad).max(0.0);
-    let right = (ox + (win.2 - ext.0) * s + pad).min(pw);
-    let top = (oy + (ext.3 - win.3) * s - pad).max(0.0); // from the page top
-    let bottom = (oy + (ext.3 - win.1) * s + pad).min(ph);
-    let rect = [left * PT_PER_MM, (ph - bottom) * PT_PER_MM, right * PT_PER_MM, (ph - top) * PT_PER_MM];
+    let page = [0.0, 0.0, pw * PT_PER_MM, ph * PT_PER_MM];
+    // what may show: the window, which the engine does not clip to, or the page
+    let allowed = match window {
+        Some(_) => [ox, oy, ox + ew * s, oy + eh * s].map(|v| v * PT_PER_MM),
+        None => page,
+    };
+    let common = |a: [f64; 4], b: [f64; 4]| [a[0].max(b[0]), a[1].max(b[1]), a[2].min(b[2]), a[3].min(b[3])];
+    let ink = common(stats.ink.unwrap_or(allowed), allowed);
+    let ink = if ink[2] > ink[0] && ink[3] > ink[1] { ink } else { allowed };
+    let pad = 0.01 * (ink[2] - ink[0]).max(ink[3] - ink[1]); // breathing room around the drawing
+    let rect = common([ink[0] - pad, ink[1] - pad, ink[2] + pad, ink[3] + pad], page);
     let cropped = tmp.join("cropped.pdf");
     crop_first_page(&model, &cropped, rect)?;
+    said_of_the_pages(std::iter::once(model.as_path()), stats.codes, notify);
     notify(tf("dwg.whole_note", &[("paper", paper_label)]));
-    if window.is_some() && left_out > 0 {
+    if left_out > 0 {
         notify(tf("dwg.crop_note", &[("n", &left_out.to_string())]));
     }
     let stem = dwg.file_stem().and_then(|s| s.to_str()).unwrap_or("drawing");
@@ -298,7 +370,7 @@ mod tests {
             let status = Command::new(&cli).args(["sample", sample]).arg(&dwg).output().expect("run the engine");
             assert!(status.status.success() && dwg.is_file(), "sample {sample}");
             let out = dir.join("out");
-            let merged = convert_sheets(&cli, &dwg, &out, SheetOptions { include_model: true, merge: true }, &none).expect("merged sheets");
+            let merged = convert_sheets(&cli, &dwg, &out, SheetOptions { include_model: true, merge: true, hide_codes: false }, &none).expect("merged sheets");
             let doc = lopdf::Document::load(&merged).expect("a readable merged pdf");
             let pages = doc.get_pages().len();
             assert!(pages >= 1);
@@ -312,10 +384,11 @@ mod tests {
                 let catalog = doc.catalog().unwrap();
                 assert!(catalog.get(b"Outlines").is_ok(), "bookmarks on a multi-sheet file");
             }
-            let split = convert_sheets(&cli, &dwg, &out, SheetOptions { include_model: true, merge: false }, &none).expect("split sheets");
-            assert!(fs::read_dir(&split).unwrap().count() >= 1);
+            let split = convert_sheets(&cli, &dwg, &out, SheetOptions { include_model: true, merge: false, hide_codes: false }, &none).expect("split sheets");
+            // a folder of sheets, or the file itself when one sheet alone has something on it
+            assert!(split.is_file() || fs::read_dir(&split).unwrap().count() > 1);
             for crop in [false, true] {
-                let whole = convert_whole(&cli, &dwg, &out, 420.0, crop, "A3", &none).expect("whole drawing");
+                let whole = convert_whole(&cli, &dwg, &out, 420.0, crop, false, "A3", &none).expect("whole drawing");
                 let d = lopdf::Document::load(&whole).expect("a readable page");
                 assert_eq!(d.get_pages().len(), 1);
                 let page = d.get_page_content(*d.get_pages().values().next().unwrap());
@@ -334,10 +407,10 @@ mod tests {
         let cli = crate::engine::CADCRAFT.find().expect("an engine");
         let log = |m: String| println!("  note: {m}");
         let t = std::time::Instant::now();
-        let merged = convert_sheets(&cli, &dwg, &out, SheetOptions { include_model: true, merge: true }, &log).expect("merged");
+        let merged = convert_sheets(&cli, &dwg, &out, SheetOptions { include_model: false, merge: true, hide_codes: false }, &log).expect("merged");
         println!("merged {:?} in {:.1}s", merged, t.elapsed().as_secs_f64());
         let t = std::time::Instant::now();
-        let whole = convert_whole(&cli, &dwg, &out, 1189.0, true, "A0", &log).expect("whole");
+        let whole = convert_whole(&cli, &dwg, &out, 1189.0, true, std::env::var("VF_HIDE").is_ok(), "A0", &log).expect("whole");
         println!("whole {:?} in {:.1}s", whole, t.elapsed().as_secs_f64());
     }
 

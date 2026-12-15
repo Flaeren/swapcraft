@@ -26,6 +26,7 @@ pub mod ocr;
 pub mod packs;
 pub mod pdf;
 pub mod pdfmerge;
+pub mod pdfslim;
 pub mod platform;
 pub mod recipe;
 pub mod routes;

@@ -223,9 +223,10 @@ impl BarModel {
         self.anim_start.map(|t| now.saturating_duration_since(t).as_secs_f32() * 1000.0 >= ANIM_MS).unwrap_or(true)
     }
 
-    /// The window's left edge: its base place, moved left when the list is open, plus the slide.
+    /// The window's left edge: its base place, moved left by what the bar is wider than the least (long names, the open
+    /// list), so that its right edge stays on the edge of the screen, plus the slide.
     pub fn window_x(&self, v: &View, now: Instant) -> i32 {
-        self.base_x - (v.extra() * v.scale).round() as i32 + self.slide_offset(now)
+        self.base_x - (v.width_px() - (BAR_W * v.scale).round() as i32) + self.slide_offset(now)
     }
 
     /// The pointer is over `hot` (see the field). Tells what to do about the timer that opens the list.
@@ -359,7 +360,8 @@ mod tests {
         assert_eq!(m.slide_offset(t0 + Duration::from_millis(400)), 0, "and arrives");
         assert!(!m.slide_done(t0 + Duration::from_millis(50)) && m.slide_done(t0 + Duration::from_millis(250)));
         let v = m.view();
-        assert_eq!(m.window_x(&v, t0 + Duration::from_millis(400)), m.base_x);
+        // whatever its names make it wide, its right edge is the edge of the work area
+        assert_eq!(m.window_x(&v, t0 + Duration::from_millis(400)) + v.width_px(), 3840);
     }
 
     #[test]

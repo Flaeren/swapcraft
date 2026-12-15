@@ -219,17 +219,6 @@ hub.renamed_pin	If you had pinned it to Start or to the taskbar, pin it again fr
 hub.renamed_ok	OK	Ok	Aceptar	OK	OK
 hub.app.mail-converter.tagline	E-mail, mailboxes, Outlook PST	Posta, caselle, Outlook PST	Correo, buzones, Outlook PST	Courrier, boîtes, Outlook PST	E-Mail, Postfächer, Outlook PST
 hub.app.mail-converter.blurb	E-mail messages (EML), mailboxes (MBOX) and Outlook files (PST) to PDF, one bookmark per message, or to single messages and mailboxes; the calendar and contacts of a PST too. Pictures stored on the internet are never downloaded. Nothing uploaded.	Messaggi (EML), caselle (MBOX) e file di Outlook (PST) in PDF, con un segnalibro per messaggio, oppure in messaggi singoli e caselle; da un PST anche calendario e contatti. Le immagini che stanno su internet non vengono mai scaricate. Non viene caricato nulla.	Mensajes (EML), buzones (MBOX) y archivos de Outlook (PST) a PDF, con un marcador por mensaje, o a mensajes sueltos y buzones; de un PST también el calendario y los contactos. Las imágenes alojadas en internet nunca se descargan. No se sube nada.	Messages (EML), boîtes (MBOX) et fichiers Outlook (PST) vers PDF, un signet par message, ou vers des messages et des boîtes ; d'un PST aussi l'agenda et les contacts. Les images hébergées sur internet ne sont jamais téléchargées. Rien n'est envoyé.	E-Mails (EML), Postfächer (MBOX) und Outlook-Dateien (PST) nach PDF, ein Lesezeichen pro Nachricht, oder in einzelne Nachrichten und Postfächer; aus einer PST auch Kalender und Kontakte. Bilder aus dem Internet werden nie heruntergeladen. Nichts wird hochgeladen.
-route.pdf_sheets_merged	PDF · sheets, merged	PDF · fogli uniti	PDF · hojas unidas	PDF · feuilles réunies	PDF · Blätter zusammengeführt
-route.pdf_whole_drawing	PDF · whole drawing	PDF · disegno intero	PDF · dibujo completo	PDF · dessin entier	PDF · gesamte Zeichnung
-route.png_pictures	PNG pictures	Immagini PNG	Imágenes PNG	Images PNG	PNG-Bilder
-route.jpg_pictures	JPG pictures	Immagini JPG	Imágenes JPG	Images JPG	JPG-Bilder
-route.text_txt	Text (TXT)	Testo (TXT)	Texto (TXT)	Texte (TXT)	Text (TXT)
-route.wav_sound	WAV (sound)	WAV (solo audio)	WAV (solo audio)	WAV (audio seul)	WAV (nur Ton)
-route.eml_messages	EML messages	Messaggi EML	Mensajes EML	Messages EML	EML-Nachrichten
-route.calendar_ics	Calendar (ICS)	Calendario (ICS)	Calendario (ICS)	Calendrier (ICS)	Kalender (ICS)
-route.contacts_vcf	Contacts (VCF)	Contatti (VCF)	Contactos (VCF)	Contacts (VCF)	Kontakte (VCF)
-route.mp3_sound	MP3 (sound)	MP3 (solo audio)	MP3 (solo audio)	MP3 (audio seul)	MP3 (nur Ton)
-route.ogg_sound	OGG (sound)	OGG (solo audio)	OGG (solo audio)	OGG (audio seul)	OGG (nur Ton)
 hub.note_updated	{app} is up to date.	{app} è aggiornata.	{app} está actualizada.	{app} est à jour.	{app} ist aktuell.
 hub.note_update_failed	Updating {app} failed. Open SwapCraft for the details.	Aggiornamento di {app} non riuscito. Apri SwapCraft per i dettagli.	No se pudo actualizar {app}. Abre SwapCraft para ver los detalles.	La mise à jour de {app} a échoué. Ouvrez SwapCraft pour les détails.	{app} konnte nicht aktualisiert werden. Öffnen Sie SwapCraft für Details.
 hub.install_all	Install all ({n})	Installa tutto ({n})	Instalar todo ({n})	Tout installer ({n})	Alle installieren ({n})
@@ -258,8 +247,8 @@ hub.st_queued	Waiting for its turn	In attesa del suo turno	Esperando su turno	En
 hub.row_at_once	Simultaneous downloads	Download simultanei	Descargas simultáneas	Téléchargements simultanés	Gleichzeitige Downloads
 hub.row_at_once_text	How many apps to download together. They share your connection, so each one is slower.	Quante app scaricare insieme. La connessione si divide tra loro, quindi ognuna va più piano.	Cuántas apps descargar a la vez. Se reparten la conexión, así que cada una va más despacio.	Combien d'applications télécharger ensemble. Elles se partagent la connexion, donc chacune va moins vite.	Wie viele Apps gleichzeitig geladen werden. Sie teilen sich die Verbindung, jede lädt also langsamer.
 hub.no_limit	No limit	Senza limite	Sin límite	Sans limite	Ohne Limit
-hub.app.scan-to-text.tagline	Scansioni e foto in testo	Scansioni e foto in testo	Scansioni e foto in testo	Scansioni e foto in testo	Scansioni e foto in testo
-hub.app.scan-to-text.blurb	Legge il testo di scansioni e foto di documenti, accenti compresi. Lo salva in un file di testo oppure lo mette, invisibile, sopra le pagine del PDF: così puoi cercarlo e copiarlo, e la scansione resta com'è. Non viene caricato nulla.	Legge il testo di scansioni e foto di documenti, accenti compresi. Lo salva in un file di testo oppure lo mette, invisibile, sopra le pagine del PDF: così puoi cercarlo e copiarlo, e la scansione resta com'è. Non viene caricato nulla.	Legge il testo di scansioni e foto di documenti, accenti compresi. Lo salva in un file di testo oppure lo mette, invisibile, sopra le pagine del PDF: così puoi cercarlo e copiarlo, e la scansione resta com'è. Non viene caricato nulla.	Legge il testo di scansioni e foto di documenti, accenti compresi. Lo salva in un file di testo oppure lo mette, invisibile, sopra le pagine del PDF: così puoi cercarlo e copiarlo, e la scansione resta com'è. Non viene caricato nulla.	Legge il testo di scansioni e foto di documenti, accenti compresi. Lo salva in un file di testo oppure lo mette, invisibile, sopra le pagine del PDF: così puoi cercarlo e copiarlo, e la scansione resta com'è. Non viene caricato nulla.
+hub.app.scan-to-text.tagline	Scans and photos to text	Scansioni e foto in testo	Escaneos y fotos a texto	Scans et photos en texte	Scans und Fotos in Text
+hub.app.scan-to-text.blurb	Reads the text in scans and photos of documents, accents included. It saves it as a text file or puts it, invisible, over the pages of the PDF: you can search and copy it, and the scan stays as it is. Nothing is uploaded.	Legge il testo di scansioni e foto di documenti, accenti compresi. Lo salva in un file di testo oppure lo mette, invisibile, sopra le pagine del PDF: così puoi cercarlo e copiarlo, e la scansione resta com'è. Non viene caricato nulla.	Lee el texto de escaneos y fotos de documentos, acentos incluidos. Lo guarda en un archivo de texto o lo pone, invisible, sobre las páginas del PDF: así puedes buscarlo y copiarlo, y el escaneo queda como está. No se sube nada.	Lit le texte des scans et des photos de documents, accents compris. Il l’enregistre dans un fichier texte ou le place, invisible, sur les pages du PDF : vous pouvez le chercher et le copier, et le scan reste tel quel. Rien n’est envoyé.	Liest den Text aus Scans und Fotos von Dokumenten, mit allen Akzenten. Er kommt in eine Textdatei oder unsichtbar über die Seiten der PDF: Sie können ihn suchen und kopieren, und der Scan bleibt, wie er ist. Nichts wird hochgeladen.
 hub.month_1	January	gennaio	enero	janvier	Januar
 hub.month_2	February	febbraio	febrero	février	Februar
 hub.month_3	March	marzo	marzo	mars	März
@@ -273,11 +262,11 @@ hub.month_10	October	ottobre	octubre	octobre	Oktober
 hub.month_11	November	novembre	noviembre	novembre	November
 hub.month_12	December	dicembre	diciembre	décembre	Dezember
 hub.news_date	{m} {d}, {y}	{d} {m} {y}	{d} de {m} de {y}	{d} {m} {y}	{d}. {m} {y}
-hub.news_version	Versione {v}	Versione {v}	Versione {v}	Versione {v}	Versione {v}
-hub.news_update	Aggiornamento	Aggiornamento	Aggiornamento	Aggiornamento	Aggiornamento
-hub.news_fix	Correzione di bug	Correzione di bug	Correzione di bug	Correzione di bug	Correzione di bug
-hub.news_removed	Rimosso	Rimosso	Rimosso	Rimosso	Rimosso
-hub.news_security	Sicurezza	Sicurezza	Sicurezza	Sicurezza	Sicurezza
-hub.news_limit	Limite noto	Limite noto	Limite noto	Limite noto	Limite noto
-hub.news_hint	Note di rilascio	Note di rilascio	Note di rilascio	Note di rilascio	Note di rilascio
-hub.news_title	Note di rilascio	Note di rilascio	Note di rilascio	Note di rilascio	Note di rilascio
+hub.news_version	Version {v}	Versione {v}	Versión {v}	Version {v}	Version {v}
+hub.news_update	Update	Aggiornamento	Actualización	Mise à jour	Update
+hub.news_fix	Bug fix	Correzione di bug	Corrección de errores	Correction de bug	Fehlerbehebung
+hub.news_removed	Removed	Rimosso	Eliminado	Retiré	Entfernt
+hub.news_security	Security	Sicurezza	Seguridad	Sécurité	Sicherheit
+hub.news_limit	Known limit	Limite noto	Límite conocido	Limite connue	Bekannte Grenze
+hub.news_hint	Release notes	Note di rilascio	Notas de la versión	Notes de version	Versionshinweise
+hub.news_title	Release notes	Note di rilascio	Notas de la versión	Notes de version	Versionshinweise

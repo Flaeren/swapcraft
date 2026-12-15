@@ -71,7 +71,16 @@ err.password	The file is protected by a password.	Il file è protetto da passwor
 err.damaged	The file is damaged, or it is not really a {type} file.	Il file è danneggiato, oppure non è davvero un file {type}.	El archivo está dañado, o no es realmente un archivo {type}.	Le fichier est endommagé, ou ce n'est pas vraiment un fichier {type}.	Die Datei ist beschädigt oder nicht wirklich eine {type}-Datei.
 err.engine	Conversion failed. The engine says: {msg}	Conversione non riuscita. Il motore dice: {msg}	La conversión ha fallado. El motor dice: {msg}	La conversion a échoué. Le moteur dit : {msg}	Umwandlung fehlgeschlagen. Der Motor meldet: {msg}
 route.sound_only_ogg	Sound only · OGG	Solo audio · OGG	Solo audio · OGG	Audio seul · OGG	Nur Ton · OGG
-ui.format_selected_one	The selected file:	Il file selezionato:			
-ui.format_selected_many	The {n} selected files:	I {n} file selezionati:			
-ui.format_same	Same as the others	Come gli altri			
-route.searchable_pdf	PDF ricercabile	PDF ricercabile	PDF ricercabile	PDF ricercabile	PDF ricercabile
+ui.format_selected_one	The selected file:	Il file selezionato:	El archivo seleccionado:	Le fichier sélectionné :	Die ausgewählte Datei:
+ui.format_selected_many	The {n} selected files:	I {n} file selezionati:	Los {n} archivos seleccionados:	Les {n} fichiers sélectionnés :	Die {n} ausgewählten Dateien:
+ui.format_same	Same as the others	Come gli altri	Como los demás	Comme les autres	Wie die anderen
+route.searchable_pdf	Searchable PDF	PDF ricercabile	PDF con búsqueda	PDF interrogeable	Durchsuchbare PDF
+route.pdf_sheets_merged	PDF · sheets, merged	PDF · fogli uniti	PDF · hojas unidas	PDF · feuilles réunies	PDF · Blätter zusammengeführt
+route.pdf_whole_drawing	PDF · whole drawing	PDF · disegno intero	PDF · dibujo completo	PDF · dessin entier	PDF · gesamte Zeichnung
+route.png_pictures	PNG pictures	Immagini PNG	Imágenes PNG	Images PNG	PNG-Bilder
+route.jpg_pictures	JPG pictures	Immagini JPG	Imágenes JPG	Images JPG	JPG-Bilder
+route.wav_sound	WAV (sound)	WAV (solo audio)	WAV (solo audio)	WAV (audio seul)	WAV (nur Ton)
+route.calendar_ics	Calendar (ICS)	Calendario (ICS)	Calendario (ICS)	Calendrier (ICS)	Kalender (ICS)
+route.contacts_vcf	Contacts (VCF)	Contatti (VCF)	Contactos (VCF)	Contacts (VCF)	Kontakte (VCF)
+route.mp3_sound	MP3 (sound)	MP3 (solo audio)	MP3 (solo audio)	MP3 (audio seul)	MP3 (nur Ton)
+route.ogg_sound	OGG (sound)	OGG (solo audio)	OGG (solo audio)	OGG (audio seul)	OGG (nur Ton)

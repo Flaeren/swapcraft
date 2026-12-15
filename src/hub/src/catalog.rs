@@ -165,6 +165,8 @@ mod tests {
     fn the_hub_catalog_is_complete_and_matches_the_code() {
         assert!(i18n::gaps(CATALOG).is_empty(), "missing translations: {:?}", i18n::gaps(CATALOG));
         let keys: Vec<&str> = CATALOG.lines().skip(1).filter_map(|l| l.split('\t').next()).collect();
+        // the route labels are shared with the drop bar, so they are in the windows' common catalog
+        let shared: Vec<&str> = vf_ui::shell::SHELL_CATALOG.lines().skip(1).filter_map(|l| l.split('\t').next()).collect();
         // catalog.rs last: the split('"') below has one quote, which would shift every file after it
         let sources = [include_str!("main.rs"), include_str!("settings.rs"), include_str!("recipes.rs"), include_str!("menu.rs"), include_str!("whatsnew.rs"), include_str!("catalog.rs")].join("\n");
         let mut used: Vec<String> = Vec::new();
@@ -202,7 +204,7 @@ mod tests {
             if key.contains('{') {
                 continue;
             }
-            assert!(keys.contains(&key.as_str()), "the code asks for {key}, which is not in hub.tsv");
+            assert!(keys.contains(&key.as_str()) || (key.starts_with("route.") && shared.contains(&key.as_str())), "the code asks for {key}, which is not in hub.tsv");
         }
         for key in keys {
             // `key@linux` is the Linux wording of `key` (i18n::t picks it there): used when its key is

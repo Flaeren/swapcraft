@@ -3881,6 +3881,7 @@ dependencies = [
  "base64 0.22.1",
  "cfb",
  "csv",
+ "flate2",
  "hound",
  "lopdf",
  "mail-parser",

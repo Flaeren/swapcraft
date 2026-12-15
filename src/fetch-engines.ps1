@@ -75,6 +75,9 @@ if ($BuildCadcraft) {
         if ($LASTEXITCODE -ne 0) { throw "the patch does not apply to $($c.tag)" }
         # the C runtime goes into the exe, so a clean PC needs no Visual C++ redistributable
         $env:RUSTFLAGS = "-C target-feature=+crt-static"
+        # the narrow font that stands in for one the PC lacks (vf-core dwg.rs)
+        $env:CRAFT_FONTS_DIR = Join-Path $src $c.fonts
+        $env:CRAFT_FONTS_REQUIRED = "1"
         & (Join-Path $env:USERPROFILE ".cargo\bin\cargo.exe") build --release -p $c.package
         if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
         $dest = Join-Path $root "cadcraft"
@@ -82,6 +85,7 @@ if ($BuildCadcraft) {
         New-Item -ItemType Directory -Force $dest | Out-Null
         Copy-Item (Join-Path $work "target\release\cadcraft-cli.exe") $dest
         foreach ($f in "LICENSE-MIT", "LICENSE-APACHE", "NOTICE", "ATTRIBUTION.md") { Copy-Item (Join-Path $work $f) $dest }
+        Copy-Item (Join-Path $src "$($c.fonts)\OFL-*.txt") $dest
     } finally { Pop-Location }
     Remove-Item -LiteralPath $work -Recurse -Force
 }
