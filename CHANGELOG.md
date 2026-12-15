@@ -4,6 +4,16 @@ All notable changes to SwapCraft (formerly voidflare) are listed here. The forma
 
 ## [Unreleased]
 
+## [0.10.2] - 2026-12-15
+
+### Fixed
+
+- **The drop bar no longer gets in the way of the desktop.** While you drag files, a drop used to be impossible on the strip of the screen where the bar is drawn. Now, wherever there is no button, the bar thins out like smoke around the files you are dragging and the desktop shows through, and a drop there reaches whatever is below (the desktop, a folder, a window). The bar is untouched around its buttons.
+
+### Added
+
+- **Hide bar.** A button under the formats on the drop bar. Rest on it for a second and a half while dragging (a progress bar fills) and the bar goes away until you let go. Dropping files on it does the same and copies nothing.
+
 ## [0.10.1] - 2026-12-13
 
 ### Added
