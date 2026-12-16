@@ -198,6 +198,9 @@ pub struct News {
     chosen: usize,
     /// Frames left in which the notes go to `chosen`: the window's first frame only measures it.
     jump: u8,
+    /// The version the list last brought into view. It moves by itself only when another one is chosen: any other time
+    /// it stays where it was scrolled.
+    listed: Option<usize>,
 }
 
 impl News {
@@ -205,7 +208,7 @@ impl News {
     pub fn new() -> Self {
         let versions = parse(CHANGELOG);
         let months = by_month(&versions);
-        let mut news = Self { versions, months, open: false, chosen: 0, jump: 0 };
+        let mut news = Self { versions, months, open: false, chosen: 0, jump: 0, listed: None };
         // test hook, like VOIDFLARE_HUB_TAB=settings
         let asked = vf_core::platform::env_var("HUB_TAB").is_some_and(|v| v == "news");
         let due = super::settings::data_dir().is_some_and(|dir| {
@@ -234,6 +237,7 @@ impl News {
     /// Opens on the version that is running.
     pub fn show(&mut self) {
         self.go_to(self.current().unwrap_or(0));
+        self.listed = None;
         self.open = true;
     }
 
@@ -265,6 +269,8 @@ impl News {
 
     fn list(&mut self, ui: &mut egui::Ui, t: &Tokens) {
         let mut clicked = None;
+        // the list follows the notes, once they have arrived
+        let follow = self.jump == 0 && self.listed != Some(self.chosen);
         egui::ScrollArea::vertical().id_salt("news-list").auto_shrink([false, false]).show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 2.0;
             for (n, ((year, month), list)) in self.months.iter().enumerate() {
@@ -284,8 +290,7 @@ impl News {
                     }
                     let color = if chosen { t.ink_strong } else { t.ink };
                     ui.painter().text(pos2(rect.left() + 12.0, rect.center().y), Align2::LEFT_CENTER, &self.versions[i].number, FontId::proportional(14.0), color);
-                    // the list follows the notes
-                    if chosen && !ui.clip_rect().contains_rect(rect) && !ui.ui_contains_pointer() {
+                    if chosen && follow && !ui.clip_rect().contains_rect(rect) {
                         ui.scroll_to_rect(rect, None);
                     }
                     if resp.hovered() {
@@ -297,6 +302,9 @@ impl News {
                 }
             }
         });
+        if follow {
+            self.listed = Some(self.chosen);
+        }
         if let Some(i) = clicked {
             self.go_to(i);
         }
@@ -477,5 +485,80 @@ mod tests {
         assert!(!opens_alone(Some("0.11.0"), "0.10.2", true), "after going back");
         assert!(opens_alone(None, "0.11.0", true), "the last hub did not have this window");
         assert!(!opens_alone(None, "0.11.0", false));
+    }
+
+    /// The window drawn with no screen, one frame per call.
+    struct Drawn {
+        ctx: egui::Context,
+        news: News,
+        time: f64,
+    }
+
+    impl Drawn {
+        fn open() -> Self {
+            let versions = parse(CHANGELOG);
+            let months = by_month(&versions);
+            let mut news = News { versions, months, ..News::new() };
+            news.show();
+            let mut drawn = Self { ctx: egui::Context::default(), news, time: 0.0 };
+            vf_ui::theme::install(&drawn.ctx);
+            drawn.frames(10, vec![]);
+            drawn
+        }
+
+        /// The events happen in the first frame, the others follow with nobody touching anything.
+        fn frames(&mut self, n: usize, events: Vec<egui::Event>) {
+            let t = Tokens::get(&self.ctx);
+            for k in 0..n {
+                self.time += 0.05;
+                let input = egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1000.0, 700.0))),
+                    time: Some(self.time),
+                    events: if k == 0 { events.clone() } else { vec![] },
+                    focused: true,
+                    ..Default::default()
+                };
+                let _ = self.ctx.run_ui(input, |ui| self.news.ui(&ui.ctx().clone(), &t));
+            }
+        }
+
+        fn wheel(&mut self, at: egui::Pos2, y: f32) {
+            let delta = vec2(0.0, y);
+            let event = egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta, phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Unknown, modifiers: Default::default() };
+            self.frames(1, vec![egui::Event::PointerMoved(at)]);
+            self.frames(40, vec![event]);
+        }
+
+        fn click(&mut self, at: egui::Pos2) {
+            let button = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+            self.frames(1, vec![egui::Event::PointerMoved(at)]);
+            self.frames(1, vec![button(true)]);
+            self.frames(30, vec![button(false)]);
+        }
+    }
+
+    /// In 0.11.0 the list went back to the chosen version at every frame, so the older ones could not be reached.
+    #[test]
+    fn the_list_stays_where_it_is_scrolled_and_old_versions_can_be_chosen() {
+        let mut w = Drawn::open();
+        let (list, notes) = (pos2(200.0, 300.0), pos2(600.0, 300.0));
+        let newest = w.news.chosen;
+        w.wheel(list, -5000.0);
+        assert_eq!(w.news.chosen, newest, "scrolling the list chooses nothing");
+        w.click(list);
+        let old = w.news.chosen;
+        assert!(old + 15 > w.news.versions.len(), "the click took version {old} of {}: the list had gone back up", w.news.versions.len());
+        w.frames(40, vec![]);
+        assert_eq!(w.news.chosen, old, "and it stays chosen");
+        // the notes scroll too, stay there, and the list follows them
+        w.wheel(notes, 5000.0);
+        let up = w.news.chosen;
+        assert!(up < old);
+        w.frames(40, vec![]);
+        assert_eq!(w.news.chosen, up);
+        w.wheel(notes, 100_000.0);
+        assert_eq!(w.news.chosen, 0);
+        w.click(pos2(200.0, 200.0));
+        assert!(w.news.chosen < 10, "the list is back at the newest versions: {}", w.news.chosen);
     }
 }

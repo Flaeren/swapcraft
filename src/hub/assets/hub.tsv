@@ -1,6 +1,11 @@
 key	en	it	es	fr	de
 hub.err_start	Could not start {name}: {err}	Impossibile avviare {name}: {err}	No se pudo iniciar {name}: {err}	Impossible de démarrer {name} : {err}	{name} konnte nicht gestartet werden: {err}
 hub.no_match	No apps match your search.	Nessuna app corrisponde alla ricerca.	Ninguna aplicación coincide con la búsqueda.	Aucune application ne correspond à la recherche.	Keine App passt zur Suche.
+hub.group_favourites	Favourites	Preferiti	Favoritos	Favoris	Favoriten
+hub.favourite_add	Add to favourites	Aggiungi ai preferiti	Añadir a favoritos	Ajouter aux favoris	Zu Favoriten hinzufügen
+hub.favourite_remove	Remove from favourites	Togli dai preferiti	Quitar de favoritos	Retirer des favoris	Aus Favoriten entfernen
+hub.special	special	special	special	special	special
+hub.special_hint	Part of SwapCraft, developed on its own	Integrato in SwapCraft, sviluppato a parte	Integrado en SwapCraft, desarrollado aparte	Intégré à SwapCraft, développé à part	In SwapCraft integriert, eigenständig entwickelt
 hub.group_installed	Installed	Installate	Instaladas	Installées	Installiert
 hub.group_available	Available to install	Disponibili da installare	Disponibles para instalar	Disponibles à l'installation	Zur Installation verfügbar
 hub.group_soon	Coming soon	In arrivo	Próximamente	Bientôt disponibles	Demnächst

@@ -2,6 +2,17 @@
 
 All notable changes to SwapCraft (formerly voidflare) are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.11.2] - 2026-12-16
+
+### Added
+
+- **Favourites at the top of the hub.** Click the star beside an app's name to keep that app in a section of its own, above the others, in the order you chose them. Click it again to take it out. The choice is saved on your PC.
+- **A "special" band on OCRoid's card:** it is part of SwapCraft, but it is developed on its own.
+
+### Fixed
+
+- **Older versions can be chosen in the release notes.** The list on the left kept jumping back to the top while it was being scrolled.
+
 ## [0.11.0] - 2026-12-16
 
 ### Added
