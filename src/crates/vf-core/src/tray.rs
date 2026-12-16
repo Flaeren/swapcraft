@@ -192,6 +192,29 @@ pub fn running() -> bool {
     false
 }
 
+/// Whether the helper that is running is an older program than the one now at `tray`: an update parks the running one
+/// under its `.old` name and puts the new one in its place, but the process goes on with the old code.
+pub fn replaced_while_running(tray: &Path) -> bool {
+    // Windows does not delete a program that is running: a parked copy that cannot go away is the one in use
+    #[cfg(windows)]
+    {
+        let parked = crate::update::old_name(tray);
+        parked.is_file() && std::fs::remove_file(&parked).is_err()
+    }
+    // Linux follows the rename: the process says it runs from the parked name (or from a file deleted since)
+    #[cfg(target_os = "linux")]
+    {
+        let parked = crate::update::old_name(tray);
+        let runs = running_pid().and_then(|pid| std::fs::read_link(format!("/proc/{pid}/exe")).ok());
+        runs.is_some_and(|exe| exe == parked || exe.to_string_lossy() == format!("{} (deleted)", parked.display()))
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
+    {
+        let _ = tray;
+        false
+    }
+}
+
 /// Starts the helper if it is not running.
 pub fn start(exe: &Path) -> Result<(), String> {
     if !SUPPORTED {
@@ -266,6 +289,30 @@ mod tests {
         assert!(autostart_target_named(name).is_none());
         set_autostart_named(name, exe, false).unwrap(); // removing what is not there is fine
         let _ = std::fs::remove_dir_all(&home);
+    }
+
+    /// A real program, replaced the way an update does it while it runs, and again when it has ended.
+    #[cfg(windows)]
+    #[test]
+    fn a_program_replaced_while_it_runs_is_told_from_one_that_was_not() {
+        let dir = std::env::temp_dir().join(format!("vf-tray-replaced-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (tray, new) = (dir.join(EXE_NAME), dir.join("new.exe"));
+        let ping = Path::new(&std::env::var("SystemRoot").unwrap()).join(r"System32\PING.EXE");
+        std::fs::copy(&ping, &tray).unwrap();
+        let mut old = std::process::Command::new(&tray).args(["-n", "60", "127.0.0.1"]).stdout(std::process::Stdio::null()).spawn().unwrap();
+        assert!(!replaced_while_running(&tray), "running, and nothing was updated");
+        std::fs::copy(&ping, &new).unwrap();
+        crate::update::replace_exe(&tray, &new).unwrap();
+        let stale = replaced_while_running(&tray);
+        let _ = old.kill();
+        let _ = old.wait();
+        assert!(stale, "the old program is still the one running");
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        assert!(!replaced_while_running(&tray), "it has ended: the parked copy goes away");
+        assert!(tray.is_file() && !crate::update::old_name(&tray).exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Writes, reads and removes a value of its own in the real Run key (never the one a person uses).

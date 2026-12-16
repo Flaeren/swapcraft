@@ -40,9 +40,9 @@
   <a href="https://swapcraft.voidflare.app"><img src="docs/img/hub.png" alt="The SwapCraft hub: the area to drop files on and the installed apps" width="720"></a>
 </p>
 
-**SwapCraft** (by voidflare) takes a file and offers the formats it can become. Your files never leave your PC, there is no account, and you need no Microsoft Office. It is a small hub plus ten apps, and you install only the ones you use: each app is a separate download, and it either comes with its own conversion engine or, if your PC already has a version of ArtCraft that we have tested, uses that one instead of downloading a second copy. It also works from where you already are: the right-click menu on a file, a right-button drag onto a folder, a drop bar on the screen edge (several files can become one PDF), the command line, and AI assistants through MCP.
+**SwapCraft** (by voidflare) takes a file and offers the formats it can become. Your files never leave your PC, there is no account, and you need no Microsoft Office. It is a small hub plus eleven apps, and you install only the ones you use: each app is a separate download, and it either comes with its own conversion engine or, if your PC already has a version of ArtCraft that we have tested, uses that one instead of downloading a second copy. It also works from where you already are: the right-click menu on a file, a right-button drag onto a folder, a drop bar on the screen edge (several files can become one PDF), the command line, and AI assistants through MCP.
 
-SwapCraft is built the way the [ArtCraft](https://getartcraft.com) apps are: in Rust, with the same egui interface the Craft launchers use, and on top of the suite's own command-line engines (WordCraft, GridCraft, DeckCraft, PdfCraft, CADCraft, PhotoCraft, SoundCraft, FilmCraft, MailCraft and VectorCraft), which do the converting.
+SwapCraft is built the way the [ArtCraft](https://getartcraft.com) apps are: in Rust, with the same egui interface the Craft launchers use, and on top of the suite's own command-line engines (WordCraft, GridCraft, DeckCraft, PdfCraft, CADCraft, PhotoCraft, SoundCraft, FilmCraft, MailCraft and VectorCraft), which do the converting. Scans and photos are read by [OCRoid](https://github.com/Flaeren/ocroid), our own offline OCR engine.
 
 <p align="center">
   <img src="docs/img/right-drag.gif" alt="Two clips in a loop. First: dragging three Word files with the right mouse button onto a folder in File Explorer, choosing Convert here with SwapCraft, then PDF. Then: the drop bar, where files dragged to the screen edge are converted by letting go on a format" width="720">
@@ -54,12 +54,12 @@ SwapCraft is built the way the [ArtCraft](https://getartcraft.com) apps are: in 
   <img src="docs/img/recipes.png" alt="The SwapCraft hub on the Recipes tab: a three-step recipe that converts, merges and shrinks" width="720">
 </p>
 
-> **Status:** early (v0.10.0). The programs are not code-signed yet, so Windows SmartScreen may warn on first run (see Quick start).
+> **Status:** early (v0.11.0). The programs are not code-signed yet, so Windows SmartScreen may warn on first run (see Quick start).
 
 ## Principles
 
 - **Your files stay on your PC.** Every conversion runs locally. There is no account and no telemetry; the only request SwapCraft makes on its own is the update check, which you can turn off, and it never downloads anything without a click.
-- **The engines belong to their authors.** Everything but EPUB and Kindle books is converted by an ArtCraft engine, used under its licence and shipped with its licence files. The one change we make, to CADCraft, is published as a [patch](src/vendor/cadcraft-tilted-insert.patch).
+- **The engines belong to their authors.** Everything but EPUB and Kindle books and the reading of scans is converted by an ArtCraft engine, used under its licence and shipped with its licence files. The changes we make to CADCraft are published: a [patch](src/vendor/cadcraft-tilted-insert.patch) and a [font](src/vendor/cadcraft-fonts) built in.
 - **Only versions we have tried.** Each engine is pinned to an official release and checked by its SHA-256. An ArtCraft engine already on your PC is reused only if that exact version passed our engine test.
 - **Every download is checked.** Apps, engines and hub updates are compared with the release's `SHA256SUMS.txt` before they are installed; if a file does not match, nothing changes.
 - **Install only what you use.** The hub is a few megabytes; each converter is a separate download.
@@ -82,15 +82,16 @@ SwapCraft is built the way the [ArtCraft](https://getartcraft.com) apps are: in 
 
 ## Built on ArtCraft: credits and licences
 
-SwapCraft's conversions are done by command-line engines of the **[ArtCraft](https://getartcraft.com)** suite, written by its authors and used under their licences; the one exception is reading and writing EPUB and Kindle books, which is SwapCraft's own Rust code. This project is independent and not affiliated with or endorsed by the ArtCraft team.
+SwapCraft's conversions are done by command-line engines of the **[ArtCraft](https://getartcraft.com)** suite, written by its authors and used under their licences; the exceptions are reading and writing EPUB and Kindle books, which is SwapCraft's own Rust code, and reading scans, which is [OCRoid](https://github.com/Flaeren/ocroid), also ours. This project is independent and not affiliated with or endorsed by the ArtCraft team.
 
 | App | Engine | Engine licence |
 |---|---|---|
 | Word to PDF | WordCraft | MIT **or** Apache-2.0 |
 | Excel to PDF | GridCraft | MIT **or** Apache-2.0 |
 | Slides to PDF | DeckCraft | MIT **or** Apache-2.0 |
-| PDF Tools | PdfCraft | MIT **or** Apache-2.0 |
-| DWG to PDF | CADCraft, with one local fix ([patch](src/vendor/cadcraft-tilted-insert.patch)) | MIT **or** Apache-2.0 |
+| PDF Tools | PdfCraft; OCR by OCRoid | MIT **or** Apache-2.0; OCRoid GPL-3.0-or-later, its models Apache-2.0 |
+| OCRoid | OCRoid; PdfCraft draws the pages of a PDF | GPL-3.0-or-later, its models Apache-2.0; PdfCraft MIT **or** Apache-2.0 |
+| DWG to PDF | CADCraft, with one local fix ([patch](src/vendor/cadcraft-tilted-insert.patch)) and a narrow font built in | MIT **or** Apache-2.0 |
 | Image Converter | PhotoCraft | MIT **or** Apache-2.0 |
 | Audio Converter | SoundCraft; MP3 and M4A by the FilmCraft of Video Converter; OGG encoded by SwapCraft with libvorbis (BSD-3-Clause) | MIT **or** Apache-2.0 |
 | Video Converter | FilmCraft; WebM encoded by SwapCraft with rav1e (BSD-2-Clause) and libvorbis | MIT **or** Apache-2.0 |
@@ -104,12 +105,12 @@ SwapCraft's conversions are done by command-line engines of the **[ArtCraft](htt
 
 ## Quick start
 
-1. Download `swapcraft-hub-<version>-windows.zip` from the [Releases](../../releases) page (about 11 MB).
+1. Download `swapcraft-hub-<version>-windows.zip` from the [Releases](../../releases) page (about 18 MB).
 2. Unzip it to a short path, for example `C:\SwapCraft`, and run `SwapCraft.exe`.
-3. Press **Install** on the converters you need. Each card says what it will download before you click: the app (about 6 MB) plus its engine (5 to 50 MB), or only the app when your PC's ArtCraft engine is a version we have tested. Every download is checked against the release's `SHA256SUMS.txt` before it is installed. If two or more are missing, *Install all* downloads them one after the other.
+3. Press **Install** on the converters you need. Each card says what it will download before you click: the app (about 7 MB; up to 95 MB for those that carry more than one engine) plus its engine (5 to 70 MB), or only the app when your PC's ArtCraft engine is a version we have tested. Every download is checked against the release's `SHA256SUMS.txt` before it is installed. If two or more are missing, *Install all* downloads them one after the other.
 4. Drop a file on the hub.
 
-**No network where you work?** Download `swapcraft-<version>-windows.zip` instead (about 470 MB): the hub and all ten apps with their engines in one file, nothing else to fetch.
+**No network where you work?** Download `swapcraft-<version>-windows.zip` instead (about 750 MB): the hub and all eleven apps with their engines in one file, nothing else to fetch.
 
 The programs are not code-signed yet, so Windows SmartScreen may warn on first run: choose *More info*, then *Run anyway*. Or unblock the ZIP (right click, Properties, *Unblock*) before extracting.
 
@@ -130,7 +131,8 @@ Settings and recipes are kept in `~/.config/swapcraft` (an install from before t
 | Word to PDF | DOCX, DOC, RTF, ODT | PDF |
 | Excel to PDF | XLSX, CSV, TSV, Numbers | PDF, XLSX, CSV (one per sheet) |
 | Slides to PDF | PPTX | PDF |
-| PDF Tools | PDF | DOCX, PPTX, HTML, RTF, TXT, PNG, JPG; also merge, split, extract pages, shrink, OCR (English only) |
+| PDF Tools | PDF | DOCX, PPTX, HTML, RTF, TXT, PNG, JPG; also merge, split, extract pages, shrink, OCR |
+| OCRoid | Scanned PDF, PNG, JPG, TIFF, BMP, WebP | TXT, or a searchable PDF (the scan stays as it is, the words go over it, invisible) |
 | DWG to PDF | DWG | PDF: sheets merged or separate, or the whole drawing on one page |
 | Image Converter | PNG, JPG, WebP, TIFF, BMP, GIF, ICO, TGA, PSD, EXR, HDR, DDS, DPX, QOI, HEIC (read only) | PNG, JPG, WebP, TIFF, BMP, GIF, ICO, TGA, PSD |
 | Audio Converter | WAV, FLAC, AIFF, MP3, OGG, M4A, AAC, CAF and more | WAV, FLAC, AIFF, OGG (Vorbis); MP3 and M4A when Video Converter is installed (not Opus) |
@@ -170,7 +172,7 @@ Tools: `swapcraft_formats` (what converts to what), `swapcraft_convert`, `swapcr
 ## System requirements
 
 - Windows 10 or 11, 64-bit; or Linux on 64-bit x86 with glibc 2.35 or newer (Ubuntu 22.04, Linux Mint 21, Debian 12 and later) and an X11 or Wayland desktop.
-- Disk space: about 20 MB for the hub, plus what you install (an app with its own engine is 30 to 110 MB; all nine with their engines are well over 1 GB, so install only what you need).
+- Disk space: about 20 MB for the hub, plus what you install (an app with its own engine is 30 to 110 MB; all eleven with their engines are well over 1 GB, so install only what you need).
 - No Visual C++ runtime and no Microsoft Office. An internet connection is needed only to install or update an app from the hub; the full ZIP needs none.
 
 ## Build from source

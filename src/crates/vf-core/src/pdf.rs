@@ -191,7 +191,7 @@ pub fn extract(cli: &Path, src: &Path, pages: &str, out_dir: &Path) -> Result<Pa
 /// A `batch` step.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Pass {
-    /// Make scanned pages searchable. PdfCraft reads English only.
+    /// Make scanned pages searchable with PdfCraft, which reads English only: see `ocr::make_searchable`.
     Ocr,
     /// Smaller file: images at `ppi` and JPEG `quality`.
     Shrink { ppi: u32, quality: u32 },

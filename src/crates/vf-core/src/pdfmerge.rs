@@ -10,7 +10,7 @@ use lopdf::{Bookmark, Dictionary, Document, Object, ObjectId};
 /// node, so they are copied onto each page first.
 const INHERITED: [&[u8]; 4] = [b"Resources", b"MediaBox", b"CropBox", b"Rotate"];
 
-fn flatten_inherited(doc: &mut Document) {
+pub(crate) fn flatten_inherited(doc: &mut Document) {
     let ids: Vec<ObjectId> = doc.get_pages().into_values().collect();
     for id in ids {
         let mut found: Vec<(Vec<u8>, Object)> = Vec::new();
@@ -165,6 +165,14 @@ pub fn put_drawings(src: &Path, marks: &[String], drawings: &[std::path::PathBuf
             if !matches!(object.type_name().unwrap_or(b""), b"Catalog" | b"Pages" | b"Page" | b"Outlines" | b"Outline") {
                 doc.objects.insert(id, object);
             }
+        }
+        // the link that marked the page goes from the file too: the document's structure (WordCraft 0.21) still names it
+        let notes: Vec<ObjectId> = match doc.get_dictionary(page).ok().and_then(|d| d.get(b"Annots").ok()).and_then(|a| doc.dereference(a).ok()) {
+            Some((_, Object::Array(list))) => list.iter().filter_map(|o| o.as_reference().ok()).collect(),
+            _ => Vec::new(),
+        };
+        for id in notes {
+            doc.objects.insert(id, Object::Null);
         }
         let Ok(Object::Dictionary(target)) = doc.get_object_mut(page) else { return Err("a page cannot be changed".to_owned()) };
         for key in [b"Annots".as_slice(), b"CropBox", b"Rotate", b"Group"] {

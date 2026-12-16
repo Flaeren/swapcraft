@@ -35,7 +35,7 @@ Heading format: `## <Engine>: <what we fix>` (the script reads it).
   MP3/M4A output.
 
 ## WordCraft: SVG pictures are dropped without a word
-- **The gap:** an `<img>` holding an SVG is left blank and the conversion still succeeds (0.18.1). PhotoCraft does
+- **The gap:** an `<img>` holding an SVG is left blank and the conversion still succeeds (0.18.1 and 0.21.0). PhotoCraft does
   draw SVG, but only as pixels, and without the book's own fonts: not a document.
 - **Our fix:** for a PDF, VectorCraft draws each EPUB page that is an SVG and `pdfmerge::put_drawings` puts it where
   WordCraft left a stand-in page (`vf-core/src/drawing.rs`, `ebook::with_drawings`). For Word and the other targets,
@@ -52,7 +52,7 @@ Heading format: `## <Engine>: <what we fix>` (the script reads it).
 
 ## WordCraft: `display:block` on text and `list-style:none` are ignored
 - **The gap:** a `span` the style puts on its own line stays on the line before it (a subtitle after its title), and
-  every list is numbered or bulleted, whatever the style says (0.18.1 and 0.19.1).
+  every list is numbered or bulleted, whatever the style says (0.18.1 to 0.21.0).
 - **Our fix:** `vf-core/src/css.rs` reads the book's rules for these two, `markup.rs` (`Lines`, `is_unnumbered`) writes a
   `<br/>` or turns the list into plain blocks. EPUB only.
 - **Check:** convert an HTML page with `.s{display:block}` on a `span` inside an `h1` and `ol{list-style-type:none}` with
@@ -81,9 +81,27 @@ Heading format: `## <Engine>: <what we fix>` (the script reads it).
 - **Check:** `gridcraft-cli convert` a CSV with `2026-11-05` and `-98765432.15` to PDF and read the text.
 
 ## CADCraft: tilted block inserts
-- **The gap:** inserts of blocks with a tilt come out wrong (issue storytold/cadcraft#1158).
-- **Our fix:** we build CADCraft ourselves with `vendor/cadcraft-tilted-insert.patch` (`vendor/cadcraft/`).
-- **Check:** when the official release fixes it, drop `vendor/` and use the official engine (`engines.json`).
+- **The gap:** inserts of blocks with a tilt come out in the wrong place (issue storytold/cadcraft#1158, still open on
+  0.21.0): a real plan measured 1,014,000 units across instead of 130,000.
+- **Our fix:** we build CADCraft ourselves with `vendor/cadcraft-tilted-insert.patch`.
+- **Check:** when the official release fixes it, drop the patch and, if the font below is not needed either, use the
+  official engine (`engines.json`).
+
+## CADCraft: a missing narrow font is replaced by a wide one
+- **The gap:** a font the PC lacks is drawn with the engine's own thin, wide letters, and words written in a narrow font
+  run over one another (0.21.0).
+- **Our fix:** PT Sans Narrow (`vendor/cadcraft-fonts`, OFL) is built into our CADCraft and `dwg.rs` (`STAND_IN`) asks for
+  it through `CADCRAFT_FONTALT`.
+- **Check:** export a drawing in `Myriad Condensed Web` with the bare engine: if the words keep the width of the original,
+  drop the font.
+
+## CADCraft: heavy PDFs, empty sheets, page not cut to the drawing
+- **The gap:** coordinates with seven digits, every filled shape as triangles, every fine dash on its own: a real plan is
+  77 MB, 33 MB after our pass (0.21.0). Layouts nobody filled in are printed as blank pages.
+- **Our fix:** `vf-core/src/pdfslim.rs` rewrites the page content, tells the empty sheets and measures the ink, which
+  `dwg.rs` cuts the page to. It also leaves out `8-4-4-4-12` codes when asked: that is an option, not a gap.
+- **Check:** export a plan with filled shapes with the bare engine and compare the size before and after `slim_file`: under
+  a fifth of difference, the rewriting can go (the ink box and the empty sheets stay).
 
 ## Not a fix, a wish
 - **PdfCraft PDF to Word/PowerPoint:** the layout is poor for graphic documents (coloured boxes lost, text split). We

@@ -209,7 +209,7 @@ impl PdfTools {
                         let pages = self.extract_pages.trim().to_owned();
                         Box::new(move |_| pdf::extract(&cli, &source, &pages, &out_dir))
                     }
-                    Mode::Ocr => Box::new(move |_| pdf::batch(&cli, &source, Pass::Ocr, &out_dir)),
+                    Mode::Ocr => Box::new(move |note| vf_core::ocr::make_searchable(&cli, &source, &out_dir, note)),
                     Mode::Shrink => {
                         let pass = Pass::Shrink { ppi: self.ppi, quality: self.quality };
                         Box::new(move |_| pdf::batch(&cli, &source, pass, &out_dir))

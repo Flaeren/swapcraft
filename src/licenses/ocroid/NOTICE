@@ -1,0 +1,23 @@
+OCRoid
+Copyright (C) 2026 Gabriele Denaro (Flaeren)
+
+The source code of OCRoid is licensed under the GNU General Public License, version 3 or (at your option) any
+later version: see LICENSE.
+
+The models in models/ are NOT covered by that licence. They are licensed under the Apache License, Version 2.0:
+see models/LICENSE-APACHE.
+
+  - det.onnx, doc_ori.onnx, latin_rec.onnx and the two dictionaries come from PaddleOCR
+    (https://github.com/PaddlePaddle/PaddleOCR), by the PaddlePaddle Authors, and are included unchanged; the
+    dictionaries are extracted from the configuration files published with the models.
+  - tiny_rec_ocroid.onnx is a MODIFIED version of PP-OCRv6_tiny_rec by the PaddlePaddle Authors: OCRoid trained it
+    further on Italian text in 2026.
+
+The PaddleOCR repository ships no NOTICE file. Origin, checksums and training data of each model are listed in
+models/MODELLI.md.
+
+OCRoid also uses ONNX Runtime (MIT License, Copyright (c) Microsoft Corporation) and the Rust libraries listed in
+Cargo.lock, each under its own licence.
+The full texts travel with the packages in THIRD-PARTY-NOTICES.txt. The Windows package also carries four files of the
+Microsoft Visual C++ runtime (msvcp140.dll, msvcp140_1.dll, vcruntime140.dll, vcruntime140_1.dll), Copyright (c)
+Microsoft Corporation, unchanged and under Microsoft's own terms for redistributable code.

@@ -87,6 +87,9 @@ if [ "$build_cadcraft" = 1 ]; then
   head=$(git -C "$work" rev-parse HEAD)
   [ "$head" = "$commit" ] || { echo "tag $tag points at $head, the pinned commit is $commit; refusing it" >&2; exit 1; }
   git -C "$work" apply "$src/$patch" || { echo "the patch does not apply to $tag" >&2; exit 1; }
+  # the narrow font that stands in for one the PC lacks (vf-core dwg.rs)
+  fonts="$src/$(jq -r '.cadcraft.fonts' "$cfg")"
+  export CRAFT_FONTS_DIR="$fonts" CRAFT_FONTS_REQUIRED=1
   dest="$root/cadcraft"
   rm -rf "$dest"; mkdir -p "$dest"
   if [ "$os" = macos ]; then
@@ -98,6 +101,7 @@ if [ "$build_cadcraft" = 1 ]; then
     cp -p "$work/target/release/cadcraft-cli" "$dest/"
   fi
   for f in LICENSE-MIT LICENSE-APACHE NOTICE ATTRIBUTION.md; do cp -p "$work/$f" "$dest/"; done
+  cp -p "$fonts"/OFL-*.txt "$dest/"
   rm -rf "$work"
   echo "cadcraft ready: $("$dest/cadcraft-cli" --version 2>/dev/null | head -1)"
 fi

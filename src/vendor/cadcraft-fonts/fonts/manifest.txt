@@ -1,0 +1,4 @@
+# The fonts built into our CADCraft (its CRAFT_FONTS_DIR build input): family | style | file | scripts
+# PT Sans Narrow stands in for a narrow font the drawing names and the PC lacks (vf-core dwg.rs). From google/fonts,
+# ofl/ptsansnarrow, unchanged; SIL Open Font License, see ../OFL-ptsansnarrow.txt.
+PT Sans Narrow | Regular | fonts/PT_Sans-Narrow-Web-Regular.ttf | Latn, Cyrl

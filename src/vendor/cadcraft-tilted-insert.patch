@@ -1,23 +1,47 @@
+diff --git a/crates/io/src/dxf_read/document.rs b/crates/io/src/dxf_read/document.rs
+index 86af571..6bcdb38 100644
+--- a/crates/io/src/dxf_read/document.rs
++++ b/crates/io/src/dxf_read/document.rs
+@@ -1,7 +1,7 @@
+ use std::collections::HashSet;
+ 
+ use super::common::T;
+-use super::entities::{entity_extras, entity_plot_style, entity_with_table_budget, insert_attribs, polyline_entity, reference_left_tilted};
++use super::entities::{entity_extras, entity_plot_style, entity_with_table_budget, insert_attribs, polyline_entity};
+ use super::objects::{MAX_OBJECTS, Objects, page_setup};
+ use super::{Block, BlockDef, Drawing, Entity, EntityKind, Handle, HashMap, Layout, LayoutDef, Rx, Tag, Vec2, record_slices};
+ use crate::{IoError, Result};
+@@ -105,8 +105,7 @@ pub(super) fn parse_entities(
+             }
+             "INSERT" if t.i(66) == Some(1) => {
+                 let ins_layer = kindent.as_ref().map(|(c, _)| c.layer.clone()).unwrap_or_default();
+-                let left_tilted = kindent.as_ref().is_some_and(|(c, _)| reference_left_tilted(c.extrusion));
+-                let attribs = insert_attribs(recs, &mut i, &ins_layer, left_tilted);
++                let attribs = insert_attribs(recs, &mut i, &ins_layer);
+                 if let Some((_, EntityKind::Insert(ins))) = kindent.as_mut() {
+                     ins.attribs = attribs;
+                 }
 diff --git a/crates/io/src/dxf_read/entities.rs b/crates/io/src/dxf_read/entities.rs
-index aba1bdc..6edb6eb 100644
+index 2900eb7..243817c 100644
 --- a/crates/io/src/dxf_read/entities.rs
 +++ b/crates/io/src/dxf_read/entities.rs
-@@ -142,9 +142,13 @@ pub(super) fn entity_with_table_budget(kind: &str, tags: &[Tag], table_cells_lef
+@@ -179,10 +179,13 @@ pub(super) fn entity_with_table_budget(
              // is the mirrored point, a negative x scale, the opposite rotation and a negative column
              // spacing. Noise of up to 1e-3 in the extrusion's x/y moves the projection by ~1e-7 of the
              // size, so it still counts as mirrored. A truly tilted extrusion (block plane not parallel
--            // to XY) needs the full 3D block transform, which Insert cannot hold; it is left as read.
+-            // to XY) needs the full 3D block transform, which Insert cannot hold; it is left as read,
+-            // and so are its ATTRIBs facing up (`reference_left_tilted`).
 +            // to XY) needs the full 3D block transform, which Insert cannot hold. Its insertion point
 +            // and direction are still mapped to the WCS (the block is drawn flat there, turned to the
-+            // projected direction): read as WCS, the OCS point of a block in a drawing far from the
-+            // origin lands millions of units away and the extents take it in.
++            // projected direction), as its ATTRIBs are: read as WCS, the OCS point of a block in a
++            // drawing far from the origin lands millions of units away and the extents take it in.
              let n = c.extrusion;
-             let mirrored = n.z < 0.0 && n.x.hypot(n.y) <= 1e-3 * n.z.abs();
+             let mirrored = mirrored_reference(n);
 +            let tilted = !mirrored && n.x.hypot(n.y) > 1e-3 * n.z.abs();
              let mut p = t.p(10);
              let mut scale = Vec3::new(t.fd(41, 1.0), t.fd(42, 1.0), t.fd(43, 1.0));
              let mut rotation = t.fd(50, 0.0).to_radians();
-@@ -154,6 +158,12 @@ pub(super) fn entity_with_table_budget(kind: &str, tags: &[Tag], table_cells_lef
+@@ -192,6 +195,12 @@ pub(super) fn entity_with_table_budget(
                  scale.x = -scale.x;
                  rotation = -rotation;
                  col_spacing = -col_spacing;
@@ -30,11 +54,48 @@ index aba1bdc..6edb6eb 100644
              }
              EntityKind::Insert(Insert {
                  block: t.s(2).unwrap_or_default(),
+@@ -667,20 +676,8 @@ fn mirrored_reference(n: Vec3) -> bool {
+     n.z < 0.0 && n.x.hypot(n.y) <= 1e-3 * n.z.abs()
+ }
+ 
+-/// Whether a block reference with extrusion `n` is read as is although its plane is tilted: the
+-/// INSERT arm maps only a mirrored one, since `Insert` cannot hold the 3D transform, so its block is
+-/// drawn at the OCS point read. Its ATTRIBs facing up are then left as read too: mapped on their
+-/// own they would leave the block they belong to. (One facing down is mirrored by `text_from`, as
+-/// before.)
+-pub(super) fn reference_left_tilted(n: Vec3) -> bool {
+-    let unit = n.normalized();
+-    !mirrored_reference(n) && (unit.x.abs() >= 1e-12 || unit.y.abs() >= 1e-12)
+-}
+-
+-/// The ATTRIB records after an INSERT, advancing `i` past them and their SEQEND. Those of a
+-/// reference read as is in its tilted plane (`left_tilted`, [`reference_left_tilted`]) stay as
+-/// read with it.
+-pub(super) fn insert_attribs(recs: &[(String, &[Tag])], i: &mut usize, ins_layer: &str, left_tilted: bool) -> Vec<Attrib> {
++/// The ATTRIB records after an INSERT, advancing `i` past them and their SEQEND.
++pub(super) fn insert_attribs(recs: &[(String, &[Tag])], i: &mut usize, ins_layer: &str) -> Vec<Attrib> {
+     let mut attribs = Vec::new();
+     while let Some((k2, t2)) = recs.get(*i) {
+         if k2 == "ATTRIB" {
+@@ -690,11 +687,8 @@ pub(super) fn insert_attribs(recs: &[(String, &[Tag])], i: &mut usize, ins_layer
+             let multiline = multiline_attrib(embedded, &common(&tt));
+             let own = T(own);
+             let mut text = text_from(&own);
+-            // An ATTRIB keeps no plane of its own: one in a tilted plane is drawn as seen from above,
+-            // unless its reference is left in its own tilted plane.
+-            if !left_tilted {
+-                flatten_tilted(&mut text, &own);
+-            }
++            // An ATTRIB keeps no plane of its own: one in a tilted plane is drawn as seen from above.
++            flatten_tilted(&mut text, &own);
+             if let Some(m) = &multiline {
+                 text.value.clone_from(&m.read_as);
+             }
 diff --git a/crates/io/src/tests.rs b/crates/io/src/tests.rs
-index 977a7c1..475dc24 100644
+index 1201662..6219f3f 100644
 --- a/crates/io/src/tests.rs
 +++ b/crates/io/src/tests.rs
-@@ -2072,6 +2072,23 @@ fn mirrored_insert_extrusion_maps_to_negative_x_scale() {
+@@ -3639,6 +3639,23 @@ fn mirrored_insert_extrusion_maps_to_negative_x_scale() {
      assert!((b2.min - b.min).len() < 1e-9 && (b2.max - b.max).len() < 1e-9, "{b2:?} vs {b:?}");
  }
  
@@ -58,3 +119,43 @@ index 977a7c1..475dc24 100644
  #[test]
  fn mirrored_ellipse_extrusion_reverses_parameters() {
      // Extrusion (0,0,-1) flips the minor axis (extrusion × major): parameters 0..90° of the ellipse
+@@ -4184,24 +4201,24 @@ fn tilted_attributes_are_saved_at_their_world_points_and_reopened_there() {
+     }
+ }
+ 
+-/// A block reference in a tilted plane is still read as is (its block drawn at the OCS point read),
+-/// so the ATTRIBs in that plane stay as read too, on the block's own ATTDEFs, rather than mapped
+-/// away from the block.
++/// A block reference in a tilted plane and the ATTRIBs in that plane are both mapped to the WCS: a
++/// reference whose world point is `at`, with an ATTRIB starting there too, reads both at `at`.
+ #[test]
+ fn attributes_of_a_tilted_reference_stay_with_its_block() {
+-    let start = Vec3::new(50.0, 30.0, 0.0);
+-    let (flat, _, _) = tilted_attribute_dxf(Vec3::Z, start, 30.0);
+-    let (blocks, reference) = flat.split_once("0\nINSERT\n").unwrap();
+-    let plane = "210\n0.3\n220\n-0.2\n230\n0.93\n";
+-    let flat_plane = "210\n0\n220\n0\n230\n1\n";
+-    assert_eq!(reference.matches(flat_plane).count(), 2);
+-    let text = format!("{blocks}0\nINSERT\n{plane}{}", reference.replace(flat_plane, plane));
++    let at = Vec3::new(550_050.0, 9_580_030.0, 0.0);
++    let n = Vec3::new(0.3, -0.2, 0.93);
++    let (text, _, _) = tilted_attribute_dxf(n, at, 30.0);
++    // The reference gets the OCS point and the plane its first ATTRIB has.
++    let attrib = &text[text.rfind("ATTRIB\n8\n0\n10\n").unwrap() + 11..];
++    let point = &attrib[..attrib.find("40\n").unwrap()];
++    let plane = format!("210\n{}\n220\n{}\n230\n{}\n", n.normalized().x, n.normalized().y, n.normalized().z);
++    let text = text.replace("2\nBL\n10\n0\n20\n0\n30\n0\n0\nATTRIB", &format!("2\nBL\n{point}{plane}0\nATTRIB"));
+     let d = read(text.as_bytes(), "r.dxf").unwrap();
+-    let (defs, refs) = attributes(&d);
+-    assert_eq!(refs.len(), 2);
+-    for a in &refs {
+-        let def = defs.iter().find(|(def, _)| def.tag == a.tag).expect("its definition");
+-        assert_eq!(a.text.insert, def.0.text.insert, "{} left its definition", a.tag);
++    let ins = first(&d, |k| if let EntityKind::Insert(i) = k { Some(i.clone()) } else { None });
++    assert!((ins.insert - at).len() < 1e-6, "block at {:?}", ins.insert);
++    assert_eq!(ins.attribs.len(), 2);
++    for a in &ins.attribs {
++        assert!((a.text.insert - ins.insert).len() < 1e-6, "{} at {:?}", a.tag, a.text.insert);
+     }
+ }
+ 

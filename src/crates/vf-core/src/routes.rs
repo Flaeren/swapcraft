@@ -36,6 +36,8 @@ pub enum Job {
     PdfExport(Export),
     /// A picture as a one-page PDF (PdfCraft, and PhotoCraft first for the types PdfCraft does not read).
     ImagePdf,
+    /// `ocr::convert`: the words of a photo or a scanned picture (OCRoid).
+    Ocr(&'static str),
     DwgMerged,
     DwgWhole,
 }
@@ -93,6 +95,7 @@ pub const ROUTES: &[Route] = &[
     Route { from: IMAGE_EXTS, label: "GIF", app: "image-converter", job: Job::Engine(PHOTOCRAFT, "gif") },
     Route { from: IMAGE_EXTS, label: "ICO", app: "image-converter", job: Job::Engine(PHOTOCRAFT, "ico") },
     Route { from: IMAGE_EXTS, label: "PDF", app: "image-converter", job: Job::ImagePdf },
+    Route { from: crate::ocr::PICTURES, label: "Text (TXT)", app: "scan-to-text", job: Job::Ocr("txt") },
     Route { from: AUDIO_EXTS, label: "WAV", app: "audio-converter", job: Job::Audio("wav") },
     Route { from: AUDIO_EXTS, label: "FLAC", app: "audio-converter", job: Job::Audio("flac") },
     Route { from: AUDIO_EXTS, label: "AIFF", app: "audio-converter", job: Job::Audio("aiff") },
@@ -185,6 +188,7 @@ impl Job {
             Job::Audio(_) => SOUNDCRAFT,
             Job::Film(..) => FILMCRAFT,
             Job::PdfExport(_) | Job::ImagePdf => PDFCRAFT,
+            Job::Ocr(_) => crate::engine::OCROID,
             Job::DwgMerged | Job::DwgWhole => CADCRAFT,
         }
     }
@@ -245,8 +249,12 @@ fn run_with(job: Job, cli: PathBuf, source: &Path, out_dir: &Path, note: &dyn Fn
         Job::Data(out_ext) => crate::data::convert(source, out_ext, out_dir, note),
         Job::PdfExport(what) => pdf::export(&cli, source, what, out_dir),
         Job::ImagePdf => pdf::from_image(&cli, PHOTOCRAFT.find().as_deref(), source, out_dir),
-        Job::DwgMerged => dwg::convert_sheets(&cli, source, out_dir, SheetOptions { include_model: false, merge: true }, note),
-        Job::DwgWhole => dwg::convert_whole(&cli, source, out_dir, 420.0, true, "A3", note),
+        Job::Ocr(out_ext) => {
+            let spec = Spec { cli, out_ext: out_ext.to_owned(), extra_args: vec![], env: vec![] };
+            crate::ocr::convert_noted(&spec, source, out_dir, note)
+        }
+        Job::DwgMerged => dwg::convert_sheets(&cli, source, out_dir, SheetOptions { include_model: false, merge: true, hide_codes: false }, note),
+        Job::DwgWhole => dwg::convert_whole(&cli, source, out_dir, 420.0, true, false, "A3", note),
     }
 }
 
@@ -327,7 +335,7 @@ pub fn shown_label(label: &str) -> String {
 /// `dwg-pdf-sheets`...). Two routes of one source never share an id.
 pub fn route_id(route: &Route) -> String {
     match route.job {
-        Job::Engine(_, ext) | Job::Film(ext, _) | Job::Audio(ext) | Job::Sheet(ext) | Job::Data(ext) => ext.to_owned(),
+        Job::Engine(_, ext) | Job::Film(ext, _) | Job::Audio(ext) | Job::Sheet(ext) | Job::Data(ext) | Job::Ocr(ext) => ext.to_owned(),
         Job::Ebook(kind) => kind.ext().to_owned(),
         Job::Mail(kind) | Job::Pst(kind) => kind.ext().to_owned(),
         Job::PdfExport(Export::Docx) => "docx".into(),
@@ -346,7 +354,7 @@ pub fn route_id(route: &Route) -> String {
 /// The extension of the file a route writes, or `None` when it writes a folder (one picture per PDF page).
 pub fn output_ext(route: &Route) -> Option<&'static str> {
     match route.job {
-        Job::Engine(_, ext) | Job::Film(ext, _) | Job::Audio(ext) | Job::Sheet(ext) | Job::Data(ext) => Some(ext),
+        Job::Engine(_, ext) | Job::Film(ext, _) | Job::Audio(ext) | Job::Sheet(ext) | Job::Data(ext) | Job::Ocr(ext) => Some(ext),
         Job::Ebook(kind) => Some(kind.ext()),
         // a folder of messages; for a .pst a folder of files, one per mail folder
         Job::Mail(mail::Kind::Eml) | Job::Pst(mail::Kind::Pdf | mail::Kind::Eml | mail::Kind::Mbox) => None,
@@ -410,8 +418,8 @@ mod tests {
         assert_eq!(targets("pdf").len(), 7);
         assert_eq!(targets("dwg").len(), 2);
         assert_eq!(targets("docx").len(), 2, "pdf and epub");
-        assert_eq!(targets("png").len(), 7, "every picture format but itself, and PDF");
-        assert_eq!(targets("jpeg").len(), 7);
+        assert_eq!(targets("png").len(), 8, "every picture format but itself, PDF, and the words in it");
+        assert_eq!(targets("jpeg").len(), 8);
         assert!(find_route("png", "pdf").is_some() && find_route("webp", "pdf").is_some(), "a picture can become a PDF");
         assert_eq!(targets("mp3").len(), 5, "an mp3 can become wav, flac, aiff, m4a or ogg");
         assert_eq!(targets("wav").len(), 5, "a wav is already a wav");
@@ -504,6 +512,13 @@ mod tests {
         std::fs::write(&src, tiny_bmp()).unwrap();
         for i in targets("bmp") {
             let route = &ROUTES[i];
+            if matches!(route.job, Job::Ocr(_)) {
+                // this picture has no words in it: that is said, and no empty file is left
+                if route.job.engine().find().is_some() {
+                    assert_eq!(run_route(route, &src, &dir, &|_| {}).unwrap_err(), "no text was found");
+                }
+                continue;
+            }
             let out = run_route(route, &src, &dir, &|_| {}).unwrap_or_else(|e| panic!("bmp -> {}: {e}", route.label));
             assert!(std::fs::metadata(&out).unwrap().len() > 0, "{}", route.label);
             if ext_of(&out) == "pdf" {

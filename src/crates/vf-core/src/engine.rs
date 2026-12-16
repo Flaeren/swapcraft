@@ -31,18 +31,24 @@ pub const FILMCRAFT: Engine = Engine { folder: "FilmCraft", cli: cli!("filmcraft
 pub const MAILCRAFT: Engine = Engine { folder: "MailCraft", cli: cli!("mailcraft-cli"), env: "VOIDFLARE_MAILCRAFT" };
 /// VectorCraft draws the pages of an EPUB that are SVG drawings; it travels inside the E-book Converter.
 pub const VECTORCRAFT: Engine = Engine { folder: "VectorCraft", cli: cli!("vectorcraft-cli"), env: "VOIDFLARE_VECTORCRAFT" };
+/// OCRoid (ours, not part of the ArtCraft suite) reads the text of scans and photos; its models sit beside it in `models`.
+pub const OCROID: Engine = Engine { folder: "OCRoid", cli: cli!("ocroid-cli"), env: "VOIDFLARE_OCROID" };
 /// CADCraft installs under `%LOCALAPPDATA%ProgramsArtCraft`, not Program Files (`find` looks in both).
 pub const CADCRAFT: Engine = Engine { folder: "CADCraft", cli: cli!("cadcraft-cli"), env: "VOIDFLARE_CADCRAFT" };
 
 /// The engine a manifest names (`wordcraft`, `gridcraft`, ...), if voidflare drives it.
 pub fn by_name(name: &str) -> Option<&'static Engine> {
-    [&WORDCRAFT, &GRIDCRAFT, &DECKCRAFT, &PDFCRAFT, &CADCRAFT, &PHOTOCRAFT, &SOUNDCRAFT, &FILMCRAFT, &MAILCRAFT, &VECTORCRAFT].into_iter().find(|e| e.folder.eq_ignore_ascii_case(name))
+    [&WORDCRAFT, &GRIDCRAFT, &DECKCRAFT, &PDFCRAFT, &CADCRAFT, &PHOTOCRAFT, &SOUNDCRAFT, &FILMCRAFT, &MAILCRAFT, &VECTORCRAFT, &OCROID].into_iter().find(|e| e.folder.eq_ignore_ascii_case(name))
 }
 
 impl Engine {
     /// The override, then a copy bundled next to the app (`<app dir>\<folder lower-case>\`), then the
     /// installed engine in Program Files, then in `%LOCALAPPDATA%\Programs\ArtCraft`.
     pub fn find(&self) -> Option<PathBuf> {
+        // there is no OCRoid for Macs with an Intel processor, and the copy in the package does not start there
+        if cfg!(all(target_os = "macos", target_arch = "x86_64")) && self.folder == OCROID.folder {
+            return None;
+        }
         let mut candidates: Vec<PathBuf> = Vec::new();
         if let Some(p) = self.env.strip_prefix("VOIDFLARE_").and_then(crate::platform::env_var) {
             candidates.push(PathBuf::from(p));

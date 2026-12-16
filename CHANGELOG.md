@@ -2,7 +2,33 @@
 
 All notable changes to SwapCraft (formerly voidflare) are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [Unreleased]
+## [0.11.0] - 2026-12-16
+
+### Added
+
+- **OCRoid, a new app and a new engine of our own.** It reads the text of scans and photos of documents, accented letters included, and writes a text file or a searchable PDF. The words go invisibly over the pages: the scan is not compressed again and looks the same.
+- **Hide the identification codes (DWG to PDF).** An option that leaves out the long codes some programs write on every block of a drawing. It is off unless you tick it.
+- **Release notes in the hub.** After an update the hub shows once what changed, version by version. Click the version number at the bottom of the window to open it again. The text is inside the program: nothing is read from the internet.
+
+### Changed
+
+- **OCR in PDF Tools, in the recipes and in the MCP tools uses OCRoid** instead of PdfCraft, which reads English only. Turned pages are read too, and pages that already have text are left alone.
+- **Much lighter PDFs from drawings.** Shapes and dashed lines are written in a shorter form: a real plan of 77 MB becomes 33 MB, opens faster and looks the same.
+- **Empty sheets of a drawing are skipped**, and the log says how many.
+- Engines updated: CADCraft 0.21.0, WordCraft 0.21.0, MailCraft 0.18.0, VectorCraft 0.25.3.
+
+### Fixed
+
+- **Drawings with tilted blocks come out whole.** In some DWG files a few blocks landed far away from the rest, so the plan became a small spot on a huge page.
+- **Readable words in drawings that use a narrow font your PC does not have.** They were drawn with wide letters that ran over one another. A narrow font now stands in, and the log names it.
+- **The whole-drawing page is cut to what is drawn on it**, with nothing left out at the edges.
+- **Whole button names on the drop bar**, in all five languages: the longer ones were cut.
+- **The drop bar picks up an update at once.** After the hub updated itself, the drop bar that was already running stayed the old version until the next sign-in, so a fix to the bar seemed not to have arrived. The new version now restarts a drop bar that is still running the old one.
+
+### Known limits
+
+- On Macs with an Intel processor OCRoid does not run; there, the OCR in PDF Tools still uses PdfCraft (English only).
+- OCRoid is made for printed documents: handwriting and complex tables are not read well.
 
 ## [0.10.2] - 2026-12-15
 

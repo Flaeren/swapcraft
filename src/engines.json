@@ -5,21 +5,21 @@
       "name": "wordcraft",
       "app": "word-to-pdf",
       "repo": "storytold/wordcraft",
-      "tag": "v0.19.1",
-      "asset": "wordcraft-0.19.1-windows-x64-portable.zip",
-      "sha256": "15156fb90ad8d1fee5ba154ff87a76e9c85ebe0d013ffadb6e5ff776ec1ae8f2",
+      "tag": "v0.21.0",
+      "asset": "wordcraft-0.21.0-windows-x64-portable.zip",
+      "sha256": "84a967c288c661a6ed08575501e33608cc975da788725a1a3fce170a714b66e0",
       "license": "MIT OR Apache-2.0",
       "also": [
         "ebook-converter",
         "mail-converter"
       ],
       "linux": {
-        "asset": "wordcraft-0.19.1-linux-x86_64.tar.gz",
-        "sha256": "ec8d8cc2b9204ac03d1380cec910defdf2e8850d93e9b87d6184eafef61968b4"
+        "asset": "wordcraft-0.21.0-linux-x86_64.tar.gz",
+        "sha256": "c2528a92a18eed37bd19439323cf86fb67d05088b5c9ef925a5105c2e9b5dde7"
       },
       "macos": {
-        "asset": "wordcraft-cli-0.19.1-macos-universal.zip",
-        "sha256": "f008db7e1dd3f81a4f9ba65d34358ed4da8e30ebf9191258bef3f7be2cc32c53"
+        "asset": "wordcraft-cli-0.21.0-macos-universal.zip",
+        "sha256": "10affbdc798ba17bd5d136422ac94d460fe006fa738412f2d0fcc76b387dcfd0"
       }
     },
     {
@@ -131,17 +131,17 @@
       "inside_app": true,
       "_inside_app": "Not an ArtCraft engine and not a pack of its own: it travels inside the Mail Converter app ZIP (the app's pack engine is WordCraft, shared with Word to PDF). Mail Converter uses it only to open .pst files.",
       "repo": "UCS-Care-Group/mailcraft",
-      "tag": "v0.17.1",
-      "asset": "mailcraft-0.17.1-windows-x64-portable.zip",
-      "sha256": "c177f0507891559376d90492be45cae698279dcb54ecd920832144d28c1fcc62",
+      "tag": "v0.18.0",
+      "asset": "mailcraft-0.18.0-windows-x64-portable.zip",
+      "sha256": "f5bfa067e502ea788eab080f65794a786b4ab1f06125c8b8240c7a661ac4c4a8",
       "license": "MIT OR Apache-2.0",
       "linux": {
-        "asset": "mailcraft-0.17.1-linux-x86_64.tar.gz",
-        "sha256": "550fe0ca6e93eca8c1b3f996ce32b38fee1364cdba66cd6bdc19081be16c8174"
+        "asset": "mailcraft-0.18.0-linux-x86_64.tar.gz",
+        "sha256": "d2330f50b41c6a86dd2c4fad7f422b3bc2dd233a89122213e8735b27c33e0a70"
       },
       "macos": {
-        "asset": "mailcraft-cli-0.17.1-macos-universal.zip",
-        "sha256": "d30a2ce4ca341ccd5c617e87f7ba491971a7031b7bb17c91e1f9e46ecf423bd7"
+        "asset": "mailcraft-cli-0.18.0-macos-universal.zip",
+        "sha256": "3e78079ce7f1d6097dce08e32b909e22c73559d6b9cd47fb22745f9bfca41966"
       }
     },
     {
@@ -150,17 +150,35 @@
       "inside_app": true,
       "_inside_app": "Travels inside the E-book Converter ZIP (the app's pack engine is WordCraft). Used only for EPUB pages that are SVG drawings.",
       "repo": "storytold/vectorcraft",
-      "tag": "v0.25.2",
-      "asset": "vectorcraft-0.25.2-windows-x64-portable.zip",
-      "sha256": "f54a1d01ec29655173078e9632f239d7349ba5a1965531bb2ed06c0e414486fe",
+      "tag": "v0.25.3",
+      "asset": "vectorcraft-0.25.3-windows-x64-portable.zip",
+      "sha256": "50eb9d6138d41836ed98fd36b428a51e3784a0ff9c4e25ef96089d14064eb8f2",
       "license": "MIT OR Apache-2.0",
       "linux": {
-        "asset": "vectorcraft-0.25.2-linux-x86_64.tar.gz",
-        "sha256": "41d607979bdbe012f8cd601ea23762123026a4db0ed4471aaee82d1146331037"
+        "asset": "vectorcraft-0.25.3-linux-x86_64.tar.gz",
+        "sha256": "e7c331b266273792843144bbbda589ad95cdbcb79c210ff33d5e10ff353995f1"
       },
       "macos": {
-        "asset": "vectorcraft-cli-0.25.2-macos-universal.zip",
-        "sha256": "8961ff1b74fe508cd115a860e48d1697167eeb8e3b8e66e477c37d09837a5607"
+        "asset": "vectorcraft-cli-0.25.3-macos-universal.zip",
+        "sha256": "b5ade5891b24b27aed8a4f854d8a06fe95c24c2031d334a6e579f82bd0fc3631"
+      }
+    },
+    {
+      "name": "ocroid",
+      "app": "scan-to-text",
+      "_note": "Our own OCR engine, not an ArtCraft one. It is the pack engine of the OCRoid app (PdfCraft travels inside that app's ZIP) and travels inside the PDF Tools app ZIP. The macOS build is for Apple silicon only: on an Intel Mac the apps do without it.",
+      "repo": "Flaeren/ocroid",
+      "tag": "v0.1.0",
+      "asset": "ocroid-0.1.0-windows-x64-portable.zip",
+      "sha256": "df492406441448d0910e836e5220afccabdc9d43572d387c81dc6b7c46fc8b26",
+      "license": "GPL-3.0-or-later (models Apache-2.0)",
+      "linux": {
+        "asset": "ocroid-0.1.0-linux-x86_64.tar.gz",
+        "sha256": "e04af267d2f0b7edc3e3a35e1b257abeb2e4286e68f6eef1084c2d8471882b25"
+      },
+      "macos": {
+        "asset": "ocroid-cli-0.1.0-macos-arm64.zip",
+        "sha256": "31482a0e6a356fda38a4904b3869b2e60b57e9da867ba08fe15407e9c085c3d4"
       }
     }
   ],
@@ -168,11 +186,12 @@
     "name": "cadcraft",
     "app": "dwg-to-pdf",
     "repo": "storytold/cadcraft",
-    "tag": "v0.14.0",
-    "commit": "fbd97d432cdf36a566c0c53739481bd6f0c32b0d",
+    "tag": "v0.21.0",
+    "commit": "8c0f7658a3cadea9c9b303bd1cc80b5108328bc6",
     "patch": "vendor/cadcraft-tilted-insert.patch",
+    "fonts": "vendor/cadcraft-fonts",
     "package": "cadcraft-cli",
     "license": "MIT OR Apache-2.0",
-    "note": "Built from source at this commit with our patch (the official binary draws blocks inserted with a tilted extrusion as a ramp). The patch applies cleanly to v0.14.0 (checked with git apply --check). Drop the patch when storytold/cadcraft#1158 is fixed upstream."
+    "note": "Built from source at this commit with our patch (the official binary puts blocks inserted with a tilted extrusion in the wrong place) and with the font in `fonts` built in, through the engine's own CRAFT_FONTS_DIR build input: it stands in for narrow fonts a PC lacks. Drop the patch when storytold/cadcraft#1158 is fixed upstream."
   }
 }

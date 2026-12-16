@@ -9,6 +9,8 @@ publish.workspace = true
 
 [dependencies]
 lopdf = { version = "0.46.0", default-features = false }
+# Unpacks and packs the page content of a drawing's PDF (already built for lopdf; MIT OR Apache-2.0).
+flate2 = "1.1.10"
 serde_json = { version = "1.0.154", features = ["preserve_order"] }
 # Update check against the GitHub Releases of the project: plain HTTPS GET, no telemetry.
 ureq = { version = "3.5.0", default-features = false, features = ["rustls"] }

@@ -47,7 +47,7 @@ pub fn convert(input: &Path, to: &str, out_dir: Option<&Path>) -> Result<Value, 
 
 /// Which engines voidflare found on this PC, with their versions.
 pub fn engines() -> Value {
-    let all: [&Engine; 10] = [
+    let all: [&Engine; 11] = [
         &engine::WORDCRAFT,
         &engine::GRIDCRAFT,
         &engine::DECKCRAFT,
@@ -58,6 +58,7 @@ pub fn engines() -> Value {
         &engine::CADCRAFT,
         &engine::MAILCRAFT,
         &engine::VECTORCRAFT,
+        &engine::OCROID,
     ];
     let list: Vec<Value> = all
         .into_iter()
@@ -106,8 +107,10 @@ pub fn pdf_extract(input: &Path, pages: &str, out_dir: Option<&Path>) -> Result<
 }
 
 pub fn pdf_ocr(input: &Path, out_dir: Option<&Path>) -> Result<Value, String> {
-    let mut v = vf_core::pdf::batch(&pdfcraft()?, input, vf_core::pdf::Pass::Ocr, &beside(input, out_dir)).map(|o| done(&o, "ocr"))?;
-    v["note"] = json!("OCR reads English only: accented letters in other languages come out wrong.");
+    let mut v = vf_core::ocr::make_searchable(&pdfcraft()?, input, &beside(input, out_dir), &|_| {}).map(|o| done(&o, "ocr"))?;
+    if engine::OCROID.find().is_none() {
+        v["note"] = json!("OCRoid was not found, so PdfCraft did the OCR. It reads English only: accented letters in other languages come out wrong. Updating PDF Tools brings OCRoid.");
+    }
     Ok(v)
 }
 

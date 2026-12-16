@@ -8,17 +8,24 @@ use crate::draw::{self as gfx, FAINT, INK, LINE, STRONG, VIOLET};
 use crate::offer::{CHIP_BASE, Offer, Slot};
 
 // logical (96 dpi) sizes, multiplied by the monitor's scale
-pub const BAR_W: f32 = 210.0;
+/// The bar with buttons of the least width: longer names make the buttons, and the bar, wider (`View::slot_w`).
+pub const BAR_W: f32 = SLOT_X + SLOT_W + 12.0;
 pub const SLOT_X: f32 = 64.0;
 pub const SLOT_W: f32 = 134.0;
+/// A name on a button: its size, the room on either side of it, and the gap before the word on the right.
+const LABEL_PX: f32 = 12.5;
+const LABEL_PAD: f32 = 14.0;
+const WORD_GAP: f32 = 8.0;
 pub const SLOT_H: f32 = 34.0;
 pub const SLOT_GAP: f32 = 8.0;
 pub const TITLE_H: f32 = 26.0;
 pub const TITLE_GAP: f32 = 14.0;
+/// The least width of a format in the open list (`View::chip_w`).
 pub const CHIP_W: f32 = 112.0;
 pub const CHIP_H: f32 = 30.0;
 pub const CHIP_GAP: f32 = 8.0;
-/// Extra width when the "More" list is open: [ramp 40][2 columns of formats][gap] then the slots.
+/// Extra width when the "More" list is open, with formats of the least width: [ramp 40][2 columns of formats][gap] then
+/// the slots.
 pub const PANEL_W: f32 = 224.0;
 pub const PANEL_X: f32 = 40.0;
 /// The "Hide bar" button under the formats, and the gap before it.
@@ -61,12 +68,48 @@ pub struct View {
     pub smoke: Option<(f32, f32)>,
 }
 
+/// The small word on the right of a format's button: the type of file it writes, unless the name says it already
+/// ("JPG", "Text (TXT)": it would only take room from the name), or that its engine is missing.
+fn word(slot: &Slot) -> String {
+    if !slot.available {
+        missing_word()
+    } else if slot.ext.is_empty() || slot.label.to_lowercase().contains(&slot.ext.to_lowercase()) {
+        String::new()
+    } else {
+        format!(".{}", slot.ext)
+    }
+}
+
+/// The room a name needs on one line, in either weight (the button under the pointer is bolder), with `word` beside it.
+fn needs(px: f32, label: &str, word: &str) -> f32 {
+    let f = gfx::fonts();
+    let name = gfx::text_width(&f.semi, px, 0.0, label).max(gfx::text_width(&f.inter, px, 0.0, label));
+    let word = if word.is_empty() { 0.0 } else { WORD_GAP + gfx::text_width(&f.plex, 10.0, 0.0, word) };
+    (name + word + 2.0 * LABEL_PAD + 1.0).ceil()
+}
+
 impl View {
+    /// How wide the buttons are: every name fits whole, in every language.
+    pub fn slot_w(&self) -> f32 {
+        let hide = needs(12.0, &t("tray.hide_bar"), "");
+        self.offer.slots.iter().enumerate().map(|(i, s)| needs(LABEL_PX, &s.label, &self.slot_word(i, s))).fold(SLOT_W.max(hide), f32::max)
+    }
+    /// The same for the formats of the open list.
+    pub fn chip_w(&self) -> f32 {
+        self.offer.more.iter().map(|s| needs(LABEL_PX, &s.label, &word(s))).fold(CHIP_W, f32::max)
+    }
+    fn slot_word(&self, i: usize, slot: &Slot) -> String {
+        if self.offer.is_more_slot(i) && slot.available { "\u{203a}".to_owned() } else { word(slot) }
+    }
     pub fn extra(&self) -> f32 {
-        if self.expanded { PANEL_W } else { 0.0 }
+        if self.expanded { PANEL_W + 2.0 * (self.chip_w() - CHIP_W) } else { 0.0 }
+    }
+    /// The width without the open list.
+    pub fn bar_w(&self) -> f32 {
+        BAR_W + self.slot_w() - SLOT_W
     }
     pub fn width_px(&self) -> i32 {
-        ((BAR_W + self.extra()) * self.scale).round() as i32
+        ((self.bar_w() + self.extra()) * self.scale).round() as i32
     }
     /// Whether the "Hide bar" button is there (not while "started" shows: the bar leaves by itself).
     pub fn has_hide(&self) -> bool {
@@ -85,11 +128,11 @@ impl View {
         self.first_slot_y() - (TITLE_H + TITLE_GAP) * self.scale
     }
     pub fn slot_box(&self, i: usize) -> (f32, f32, f32, f32) {
-        ((self.extra() + SLOT_X) * self.scale, self.first_slot_y() + i as f32 * (SLOT_H + SLOT_GAP) * self.scale, SLOT_W * self.scale, SLOT_H * self.scale)
+        ((self.extra() + SLOT_X) * self.scale, self.first_slot_y() + i as f32 * (SLOT_H + SLOT_GAP) * self.scale, self.slot_w() * self.scale, SLOT_H * self.scale)
     }
     /// The "Hide bar" button, under the last format.
     pub fn hide_box(&self) -> (f32, f32, f32, f32) {
-        ((self.extra() + SLOT_X) * self.scale, self.first_slot_y() + (self.slots_height() + HIDE_GAP) * self.scale, SLOT_W * self.scale, HIDE_H * self.scale)
+        ((self.extra() + SLOT_X) * self.scale, self.first_slot_y() + (self.slots_height() + HIDE_GAP) * self.scale, self.slot_w() * self.scale, HIDE_H * self.scale)
     }
     /// Every box that answers the pointer, in the bitmap: the formats, the open list and "Hide bar".
     pub fn buttons(&self) -> Vec<(f32, f32, f32, f32)> {
@@ -103,8 +146,8 @@ impl View {
         out
     }
     pub fn chip_box(&self, k: usize) -> (f32, f32, f32, f32) {
-        let (col, row) = ((k % 2) as f32, (k / 2) as f32);
-        ((PANEL_X + col * (CHIP_W + CHIP_GAP)) * self.scale, self.first_slot_y() + row * (CHIP_H + CHIP_GAP) * self.scale, CHIP_W * self.scale, CHIP_H * self.scale)
+        let (col, row, w) = ((k % 2) as f32, (k / 2) as f32, self.chip_w());
+        ((PANEL_X + col * (w + CHIP_GAP)) * self.scale, self.first_slot_y() + row * (CHIP_H + CHIP_GAP) * self.scale, w * self.scale, CHIP_H * self.scale)
     }
     /// The hot id under a point in window coordinates: a main slot index, `CHIP_BASE + k`, or -1.
     pub fn hit(&self, lx: f32, ly: f32) -> i32 {
@@ -189,7 +232,7 @@ pub fn render(v: &View) -> Pixmap {
     let grad = LinearGradient::new(
         Point::from_xy(0.0, 0.0),
         Point::from_xy(w as f32, 0.0),
-        vec![GradientStop::new(0.0, bg(0)), GradientStop::new((0.28 * BAR_W * s / w as f32).min(1.0), bg(245)), GradientStop::new(1.0, bg(245))],
+        vec![GradientStop::new(0.0, bg(0)), GradientStop::new((0.28 * v.bar_w() * s / w as f32).min(1.0), bg(245)), GradientStop::new(1.0, bg(245))],
         SpreadMode::Pad,
         Transform::identity(),
     );
@@ -246,25 +289,17 @@ pub fn render(v: &View) -> Pixmap {
         } else {
             (&f.inter, gfx::with_alpha(FAINT, 150))
         };
-        let label = gfx::fit(font, 12.5 * s, sw - 28.0 * s - gfx::text_width(&f.plex, 10.0 * s, 0.0, ext) - 8.0 * s, label);
-        gfx::draw_text(pm, font, 12.5 * s, 0.0, x + 14.0 * s, cy, color, &label);
-        gfx::draw_text_right(pm, &f.plex, 10.0 * s, x + sw - 14.0 * s, cy, FAINT, ext);
-    };
-
-    let ext_text = |slot: &Slot, more: bool| -> String {
-        if more {
-            "\u{203a}".to_owned()
-        } else if slot.ext.is_empty() {
-            String::new()
-        } else {
-            format!(".{}", slot.ext)
+        gfx::draw_text(pm, font, LABEL_PX * s, 0.0, x + LABEL_PAD * s, cy, color, label);
+        // the name comes first: "started" (the bar says it on top as well) only shows where there is room for it
+        let left = sw - (2.0 * LABEL_PAD + WORD_GAP) * s - gfx::text_width(font, LABEL_PX * s, 0.0, label);
+        if gfx::text_width(&f.plex, 10.0 * s, 0.0, ext) <= left {
+            gfx::draw_text_right(pm, &f.plex, 10.0 * s, x + sw - LABEL_PAD * s, cy, FAINT, ext);
         }
     };
+
     for (i, slot) in v.offer.slots.iter().enumerate() {
-        let more = v.offer.is_more_slot(i);
         let chosen = v.accepted.is_some() && v.hot == i as i32;
-        let ext = if chosen { t("tray.chip_started") } else { ext_text(slot, more) };
-        let ext = if slot.available || more { ext } else { missing_word() };
+        let ext = if chosen && slot.available { t("tray.chip_started") } else { v.slot_word(i, slot) };
         draw_pill(&mut pm, v.slot_box(i), v.hot == i as i32, true, slot.available, &slot.label, &ext);
     }
     if v.has_hide() {
@@ -279,7 +314,7 @@ pub fn render(v: &View) -> Pixmap {
         }
         let stroke = Stroke { width: if hot { 1.4 * s } else { s }, ..Default::default() };
         pm.stroke_path(&path, &gfx::paint(if hot { VIOLET } else { LINE }), &stroke, Transform::identity(), None);
-        let label = gfx::fit(if hot { &f.semi } else { &f.inter }, 12.0 * s, bw - 28.0 * s, &t("tray.hide_bar"));
+        let label = t("tray.hide_bar");
         let tw = gfx::text_width(if hot { &f.semi } else { &f.inter }, 12.0 * s, 0.0, &label);
         gfx::draw_text(&mut pm, if hot { &f.semi } else { &f.inter }, 12.0 * s, 0.0, x + (bw - tw) / 2.0, y + bh / 2.0, if hot { STRONG } else { INK }, &label);
     }
@@ -287,7 +322,7 @@ pub fn render(v: &View) -> Pixmap {
         gfx::draw_text(&mut pm, &f.plex, 10.0 * s, 0.9 * s, PANEL_X * s + 2.0 * s, tt + 5.0 * s, VIOLET, &t(if v.choice { "tray.how_merge" } else { "tray.all_formats" }));
         for (k, slot) in v.offer.more.iter().enumerate() {
             let chosen = v.accepted.is_some() && v.hot == CHIP_BASE + k as i32;
-            let ext = if chosen { t("tray.chip_started") } else if slot.available { ext_text(slot, false) } else { missing_word() };
+            let ext = if chosen && slot.available { t("tray.chip_started") } else { word(slot) };
             draw_pill(&mut pm, v.chip_box(k), v.hot == CHIP_BASE + k as i32, false, slot.available, &slot.label, &ext);
         }
     }
@@ -314,6 +349,49 @@ mod tests {
 
     fn alpha_at(pm: &Pixmap, x: u32, y: u32) -> u8 {
         pm.data()[((y * pm.width() + x) * 4 + 3) as usize]
+    }
+
+    /// Every name a button can carry, in the five languages, with and without its engine: it fits its button whole, and
+    /// no name is so long that the bar takes over the screen.
+    #[test]
+    fn no_name_is_cut_in_any_language() {
+        use vf_core::{i18n, routes};
+        crate::texts::italian_for_tests();
+        let f = gfx::fonts();
+        let room = |b: f32, label: &str, word: &str| {
+            let word = if word.is_empty() { 0.0 } else { WORD_GAP + gfx::text_width(&f.plex, 10.0, 0.0, word) };
+            b - 2.0 * LABEL_PAD - word - gfx::text_width(&f.semi, LABEL_PX, 0.0, label).max(gfx::text_width(&f.inter, LABEL_PX, 0.0, label))
+        };
+        for lang in i18n::Lang::ALL {
+            for route in routes::ROUTES {
+                let label = i18n::t_in(lang, &routes::label_key(route.label)).unwrap_or_else(|| route.label.to_owned());
+                for available in [true, false] {
+                    let slot = Slot { id: "x".into(), label: label.clone(), ext: routes::output_ext(route).unwrap_or("").to_owned(), available };
+                    let v = View { offer: Offer { slots: vec![slot.clone()], more: vec![slot.clone()] }, expanded: true, ..view(1.0) };
+                    assert!(room(v.chip_box(0).2, &label, &word(&slot)) >= 0.0, "{lang:?}: {label} does not fit the list");
+                    let v = View { offer: Offer { slots: vec![slot.clone()], more: Vec::new() }, ..view(1.0) };
+                    let (x, _, w, _) = v.slot_box(0);
+                    assert!(room(w, &label, &word(&slot)) >= 0.0, "{lang:?}: {label} does not fit the bar");
+                    assert!(x + w <= v.width_px() as f32, "the button is inside the bar");
+                    assert!(w <= 260.0, "{lang:?}: {label} makes a button {w} wide: shorten it");
+                }
+            }
+            for key in ["tray.more", "tray.one_pdf", "tray.separate_pdfs", "tray.hide_bar"] {
+                assert!(i18n::t_in(lang, key).is_some(), "{lang:?} {key}");
+            }
+        }
+    }
+
+    /// The bar shows the names in the person's language, not the English of the route table: it loads the catalog that
+    /// has them.
+    #[test]
+    fn the_names_with_words_in_them_are_translated_here_too() {
+        use vf_core::i18n::{Lang, t_in};
+        crate::texts::italian_for_tests();
+        for label in ["PDF · sheets, merged", "PDF · whole drawing", "PNG pictures", "JPG pictures", "WAV (sound)", "MP3 (sound)", "OGG (sound)", "Calendar (ICS)", "Contacts (VCF)"] {
+            let it = t_in(Lang::It, &vf_core::routes::label_key(label));
+            assert!(it.as_deref().is_some_and(|s| s != label), "{label}: {it:?}");
+        }
     }
 
     #[test]
