@@ -9,7 +9,12 @@ This product includes software developed by others:
     "MIT License or Apache License 2.0, at your option". The release package keeps each engine's own
     LICENSE-MIT, LICENSE-APACHE, NOTICE and ATTRIBUTION files next to it; they apply to the engine and to the
     components, fonts and models it bundles. The CADCraft build in the release contains the change published
-    as src/vendor/cadcraft-tilted-insert.patch.
+    as src/vendor/cadcraft-tilted-insert.patch and carries the font PT Sans Narrow, Copyright (c) 2010 ParaType Ltd.,
+    under the SIL Open Font License 1.1 (src/vendor/cadcraft-fonts/OFL-ptsansnarrow.txt).
+  - OCRoid (https://github.com/Flaeren/ocroid), by the same author: the code under the GNU General Public License,
+    version 3 or later; its models, which come from PaddleOCR by the PaddlePaddle Authors, under the Apache License 2.0.
+    One of them was trained further by us. Its NOTICE and the licences of what it bundles (ONNX Runtime, the Microsoft
+    Visual C++ runtime on Windows, Rust libraries) travel next to it.
   - Rust libraries listed in src/Cargo.lock, each under its own licence (MIT, Apache-2.0 or similar).
 
 The ArtCraft name, logo and trademarks are not licensed for use by this project and are not used as its own.

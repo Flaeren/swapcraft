@@ -45,6 +45,10 @@ impl Engine {
     /// The override, then a copy bundled next to the app (`<app dir>\<folder lower-case>\`), then the
     /// installed engine in Program Files, then in `%LOCALAPPDATA%\Programs\ArtCraft`.
     pub fn find(&self) -> Option<PathBuf> {
+        // there is no OCRoid for Macs with an Intel processor, and the copy in the package does not start there
+        if cfg!(all(target_os = "macos", target_arch = "x86_64")) && self.folder == OCROID.folder {
+            return None;
+        }
         let mut candidates: Vec<PathBuf> = Vec::new();
         if let Some(p) = self.env.strip_prefix("VOIDFLARE_").and_then(crate::platform::env_var) {
             candidates.push(PathBuf::from(p));

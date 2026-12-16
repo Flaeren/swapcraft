@@ -18,3 +18,6 @@ models/MODELLI.md.
 
 OCRoid also uses ONNX Runtime (MIT License, Copyright (c) Microsoft Corporation) and the Rust libraries listed in
 Cargo.lock, each under its own licence.
+The full texts travel with the packages in THIRD-PARTY-NOTICES.txt. The Windows package also carries four files of the
+Microsoft Visual C++ runtime (msvcp140.dll, msvcp140_1.dll, vcruntime140.dll, vcruntime140_1.dll), Copyright (c)
+Microsoft Corporation, unchanged and under Microsoft's own terms for redistributable code.

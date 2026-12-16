@@ -149,7 +149,7 @@ dependencies = [
 
 [[package]]
 name = "app-audio-converter"
-version = "0.10.2"
+version = "0.11.0"
 dependencies = [
  "eframe",
  "vf-core",
@@ -159,7 +159,7 @@ dependencies = [
 
 [[package]]
 name = "app-dwg-to-pdf"
-version = "0.10.2"
+version = "0.11.0"
 dependencies = [
  "eframe",
  "rfd",
@@ -170,7 +170,7 @@ dependencies = [
 
 [[package]]
 name = "app-ebook-converter"
-version = "0.10.2"
+version = "0.11.0"
 dependencies = [
  "eframe",
  "vf-core",
@@ -180,7 +180,7 @@ dependencies = [
 
 [[package]]
 name = "app-excel-to-pdf"
-version = "0.10.2"
+version = "0.11.0"
 dependencies = [
  "eframe",
  "vf-core",
@@ -190,7 +190,7 @@ dependencies = [
 
 [[package]]
 name = "app-image-converter"
-version = "0.10.2"
+version = "0.11.0"
 dependencies = [
  "eframe",
  "vf-core",
@@ -200,7 +200,7 @@ dependencies = [
 
 [[package]]
 name = "app-mail-converter"
-version = "0.10.2"
+version = "0.11.0"
 dependencies = [
  "eframe",
  "vf-core",
@@ -210,7 +210,7 @@ dependencies = [
 
 [[package]]
 name = "app-pdf-tools"
-version = "0.10.2"
+version = "0.11.0"
 dependencies = [
  "eframe",
  "rfd",
@@ -221,7 +221,7 @@ dependencies = [
 
 [[package]]
 name = "app-scan-to-text"
-version = "0.10.2"
+version = "0.11.0"
 dependencies = [
  "eframe",
  "vf-core",
@@ -231,7 +231,7 @@ dependencies = [
 
 [[package]]
 name = "app-slides-to-pdf"
-version = "0.10.2"
+version = "0.11.0"
 dependencies = [
  "eframe",
  "vf-core",
@@ -241,7 +241,7 @@ dependencies = [
 
 [[package]]
 name = "app-video-converter"
-version = "0.10.2"
+version = "0.11.0"
 dependencies = [
  "eframe",
  "vf-core",
@@ -251,7 +251,7 @@ dependencies = [
 
 [[package]]
 name = "app-word-to-pdf"
-version = "0.10.2"
+version = "0.11.0"
 dependencies = [
  "eframe",
  "vf-core",
@@ -3867,7 +3867,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "vf-cli"
-version = "0.10.2"
+version = "0.11.0"
 dependencies = [
  "serde_json",
  "vf-core",
@@ -3876,7 +3876,7 @@ dependencies = [
 
 [[package]]
 name = "vf-core"
-version = "0.10.2"
+version = "0.11.0"
 dependencies = [
  "base64 0.22.1",
  "cfb",
@@ -3901,7 +3901,7 @@ dependencies = [
 
 [[package]]
 name = "vf-dragdrop"
-version = "0.10.2"
+version = "0.11.0"
 dependencies = [
  "windows",
  "windows-core",
@@ -3909,7 +3909,7 @@ dependencies = [
 
 [[package]]
 name = "vf-tray"
-version = "0.10.2"
+version = "0.11.0"
 dependencies = [
  "fontdue",
  "libc",
@@ -3923,7 +3923,7 @@ dependencies = [
 
 [[package]]
 name = "vf-ui"
-version = "0.10.2"
+version = "0.11.0"
 dependencies = [
  "eframe",
  "egui",
@@ -3933,7 +3933,7 @@ dependencies = [
 
 [[package]]
 name = "voidflare-hub"
-version = "0.10.2"
+version = "0.11.0"
 dependencies = [
  "arboard",
  "eframe",

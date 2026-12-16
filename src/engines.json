@@ -162,6 +162,24 @@
         "asset": "vectorcraft-cli-0.25.3-macos-universal.zip",
         "sha256": "b5ade5891b24b27aed8a4f854d8a06fe95c24c2031d334a6e579f82bd0fc3631"
       }
+    },
+    {
+      "name": "ocroid",
+      "app": "scan-to-text",
+      "_note": "Our own OCR engine, not an ArtCraft one. It is the pack engine of the OCRoid app (PdfCraft travels inside that app's ZIP) and travels inside the PDF Tools app ZIP. The macOS build is for Apple silicon only: on an Intel Mac the apps do without it.",
+      "repo": "Flaeren/ocroid",
+      "tag": "v0.1.0",
+      "asset": "ocroid-0.1.0-windows-x64-portable.zip",
+      "sha256": "df492406441448d0910e836e5220afccabdc9d43572d387c81dc6b7c46fc8b26",
+      "license": "GPL-3.0-or-later (models Apache-2.0)",
+      "linux": {
+        "asset": "ocroid-0.1.0-linux-x86_64.tar.gz",
+        "sha256": "e04af267d2f0b7edc3e3a35e1b257abeb2e4286e68f6eef1084c2d8471882b25"
+      },
+      "macos": {
+        "asset": "ocroid-cli-0.1.0-macos-arm64.zip",
+        "sha256": "31482a0e6a356fda38a4904b3869b2e60b57e9da867ba08fe15407e9c085c3d4"
+      }
     }
   ],
   "cadcraft": {
