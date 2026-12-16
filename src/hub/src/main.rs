@@ -11,7 +11,7 @@ mod single;
 mod whatsnew;
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
@@ -100,6 +100,26 @@ fn save_view(view: View, sort: Sort) {
         let _ = std::fs::create_dir_all(&dir);
         let _ = std::fs::write(dir.join("view.txt"), words);
     }
+}
+
+/// The favourites, in the order they were chosen: one app id per line. An id this version does not know is ignored.
+const FAVOURITES: &str = "favourites.txt";
+
+fn load_favourites(dir: &Path) -> Vec<usize> {
+    let mut list = Vec::new();
+    for id in std::fs::read_to_string(dir.join(FAVOURITES)).unwrap_or_default().lines() {
+        if let Some(i) = APPS.iter().position(|a| a.id == id.trim())
+            && !list.contains(&i)
+        {
+            list.push(i);
+        }
+    }
+    list
+}
+
+fn save_favourites(dir: &Path, list: &[usize]) {
+    let _ = std::fs::create_dir_all(dir);
+    let _ = std::fs::write(dir.join(FAVOURITES), list.iter().map(|&i| format!("{}\n", APPS[i].id)).collect::<String>());
 }
 
 /// The two tabs under the header.
@@ -204,6 +224,8 @@ struct Hub {
     query: String,
     view: View,
     sort: Sort,
+    /// The apps kept at the top, in the order they were chosen.
+    favourites: Vec<usize>,
     /// Where each app's portable build was found, same order as `APPS`.
     found: Vec<Option<PathBuf>>,
     notice: Option<Said>,
@@ -240,6 +262,49 @@ fn tick(p: &egui::Painter, centre: egui::Pos2, color: Color32) {
     p.rect_stroke(Rect::from_center_size(centre, vec2(11.0, 11.0)), CornerRadius::same(3), stroke, StrokeKind::Inside);
     p.line_segment([centre + vec2(-2.8, 0.2), centre + vec2(-0.8, 2.2)], stroke);
     p.line_segment([centre + vec2(-0.8, 2.2), centre + vec2(3.0, -2.0)], stroke);
+}
+
+/// How far the band reaches from the card's top right corner, along both sides, and how much of the corner it leaves.
+const BAND: f32 = 72.0;
+const BAND_INNER: f32 = 48.0;
+/// Dark on the app's own colour, in the light theme too.
+const BAND_INK: Color32 = Color32::from_rgb(0x16, 0x1d, 0x06);
+/// From the end of an app's name to the middle of its star.
+const STAR_GAP: f32 = 16.0;
+
+/// The band across a card's top right corner, with the word on it.
+fn band(ui: &egui::Ui, p: &egui::Painter, card: Rect, color: Color32, id: egui::Id) {
+    let corner = card.right_top();
+    let strip = vec![corner + vec2(-BAND, 0.0), corner + vec2(-BAND_INNER, 0.0), corner + vec2(0.0, BAND_INNER), corner + vec2(0.0, BAND)];
+    p.add(egui::Shape::convex_polygon(strip, color, egui::Stroke::NONE));
+    let galley = p.layout_no_wrap(tr("hub.special"), strong(11.0), BAND_INK);
+    let mid = (BAND + BAND_INNER) / 4.0;
+    let at = corner + vec2(-mid, mid) - galley.size() / 2.0;
+    p.add(egui::epaint::TextShape::new(at, galley, BAND_INK).with_angle_and_anchor(std::f32::consts::FRAC_PI_4, Align2::CENTER_CENTER));
+    let resp = ui.interact(Rect::from_min_max(corner + vec2(-BAND, 0.0), corner + vec2(0.0, BAND)), id, Sense::hover());
+    // the square around the band is not the band
+    let over = ui.ctx().pointer_hover_pos().is_some_and(|m| (BAND_INNER..=BAND).contains(&(corner.x - m.x + m.y - corner.y)));
+    if over {
+        resp.on_hover_text(tr("hub.special_hint"));
+    }
+}
+
+/// A five-pointed star, drawn with lines (the window's fonts may lack the glyph).
+fn paint_star(p: &egui::Painter, centre: egui::Pos2, r: f32, color: Color32, full: bool) {
+    let points: Vec<egui::Pos2> = (0..10)
+        .map(|k| {
+            let angle = std::f32::consts::PI * (k as f32 / 5.0 - 0.5);
+            centre + vec2(angle.cos(), angle.sin()) * if k % 2 == 0 { r } else { r * 0.45 }
+        })
+        .collect();
+    if full {
+        let mut mesh = egui::Mesh::default();
+        mesh.colored_vertex(centre, color);
+        points.iter().for_each(|&q| mesh.colored_vertex(q, color));
+        (0..10).for_each(|k| mesh.add_triangle(0, k + 1, (k + 1) % 10 + 1));
+        p.add(mesh);
+    }
+    p.add(egui::Shape::closed_line(points, egui::Stroke::new(1.2, color)));
 }
 
 impl Hub {
@@ -303,6 +368,7 @@ impl Hub {
             query: String::new(),
             view: load_view().0,
             sort: load_view().1,
+            favourites: settings::data_dir().map(|d| load_favourites(&d)).unwrap_or_default(),
             found: APPS.iter().map(catalog::locate).collect(),
             notice: None,
             later_starts: None,
@@ -344,8 +410,19 @@ impl Hub {
         };
     }
 
-    /// Indices of the apps matching the search, in three groups: installed, downloadable, and planned; by name.
-    fn visible(&self) -> [Vec<usize>; 3] {
+    /// Adds an app to the favourites, after the others, or takes it out.
+    fn toggle_favourite(&mut self, i: usize) {
+        match self.favourites.iter().position(|&f| f == i) {
+            Some(at) => {
+                self.favourites.remove(at);
+            }
+            None => self.favourites.push(i),
+        }
+    }
+
+    /// Indices of the apps matching the search, in four groups: the favourites in their own order, then installed,
+    /// downloadable and planned by name. A favourite is in the first group only.
+    fn visible(&self) -> [Vec<usize>; 4] {
         let q = self.query.trim().to_lowercase();
         let mut idx: Vec<usize> = (0..APPS.len())
             .filter(|&i| {
@@ -357,9 +434,9 @@ impl Hub {
             let o = APPS[a].name.to_lowercase().cmp(&APPS[b].name.to_lowercase());
             if self.sort == Sort::NameDesc { o.reverse() } else { o }
         });
-        let mut groups = [Vec::new(), Vec::new(), Vec::new()];
-        for i in idx {
-            let g = if self.found[i].is_some() { 0 } else if APPS[i].pack { 1 } else { 2 };
+        let mut groups = [self.favourites.iter().copied().filter(|i| idx.contains(i)).collect(), Vec::new(), Vec::new(), Vec::new()];
+        for i in idx.into_iter().filter(|i| !self.favourites.contains(i)) {
+            let g = if self.found[i].is_some() { 1 } else if APPS[i].pack { 2 } else { 3 };
             groups[g].push(i);
         }
         groups
@@ -414,20 +491,20 @@ impl eframe::App for Hub {
             }
             self.drop_panel(ui, &t);
             self.toolbar(ui, &t);
-            let [ready, available, planned] = self.visible();
+            let [favourites, ready, available, planned] = self.visible();
             let body_h = (ui.available_height() - FOOTER_H).max(0.0);
             egui::ScrollArea::vertical().max_height(body_h).auto_shrink([false, false]).show(ui, |ui| {
-                if ready.is_empty() && available.is_empty() && planned.is_empty() {
+                if favourites.is_empty() && ready.is_empty() && available.is_empty() && planned.is_empty() {
                     ui.add_space(48.0);
                     ui.vertical_centered(|ui| ui.label(RichText::new(tr("hub.no_match")).color(t.muted)));
                     return;
                 }
-                for (n, (label, group)) in [(tr("hub.group_installed"), &ready), (tr("hub.group_available"), &available), (tr("hub.group_soon"), &planned)].into_iter().enumerate() {
+                for (n, (label, group)) in [(tr("hub.group_favourites"), &favourites), (tr("hub.group_installed"), &ready), (tr("hub.group_available"), &available), (tr("hub.group_soon"), &planned)].into_iter().enumerate() {
                     if group.is_empty() {
                         continue;
                     }
                     let heading = section_label(ui, &t, &label, group.len());
-                    if n == 1 {
+                    if n == 2 {
                         self.install_all_button(ui, &t, heading);
                     }
                     match self.view {
@@ -1415,8 +1492,10 @@ impl Hub {
         let tint = if ready { Color32::WHITE } else { Color32::from_gray(150).lerp_to_gamma(Color32::WHITE, lift) };
         self.icons.paint(&p, i, tile, tint, t.line);
         let text_x = tile.right() + 14.0;
-        let text_w = inner.right() - text_x;
-        p.text(pos2(text_x, tile.center().y - 10.0), Align2::LEFT_CENTER, app.name, strong(16.5), t.ink_strong);
+        let special = app.id == catalog::SPECIAL;
+        // the band cuts the corner: the tagline ends before it
+        let text_w = inner.right() - text_x - if special { 12.0 } else { 0.0 };
+        let name = p.text(pos2(text_x, tile.center().y - 10.0), Align2::LEFT_CENTER, app.name, strong(16.5), t.ink_strong);
         let tagline = clipped(&app.tagline(), FontId::proportional(13.0), t.muted, text_w, 1);
         p.galley(pos2(text_x, tile.center().y + 2.0), p.layout_job(tagline), t.muted);
 
@@ -1438,7 +1517,7 @@ impl Hub {
 
         let scope = ui.scope_id();
         let id = |what: &str| scope.with((what, app.id));
-        let mut handled = false;
+        let mut handled = self.star(ui, &p, t, i, name, hovered);
         let (mut act_install, mut act_remove, mut act_cancel) = (false, false, false);
         let small_link = |ui: &mut egui::Ui, p: &egui::Painter, rect: Rect, salt: &str, label: &str, base: Color32| -> bool {
             let r = ui.interact(rect, id(salt), Sense::click());
@@ -1503,7 +1582,8 @@ impl Hub {
                 } else if lift > 0.5 {
                     let label = tr("hub.remove");
                     let w = ui.painter().layout_no_wrap(label.clone(), FontId::proportional(12.5), t.faint).size().x + 8.0;
-                    let rm = Rect::from_min_size(pos2(inner.right() - w, corner_y - 10.0), vec2(w, 20.0));
+                    let right = if special { rect.right() - BAND - 2.0 } else { inner.right() };
+                    let rm = Rect::from_min_size(pos2(right - w, corner_y - 10.0), vec2(w, 20.0));
                     if small_link(ui, &p, rm, "remove", &label, t.faint) {
                         self.confirm_remove = Some(i);
                         handled = true;
@@ -1534,6 +1614,11 @@ impl Hub {
             let soon = Rect::from_min_size(pos2(inner.right() - w, foot_y - button_h / 2.0), vec2(w, button_h));
             pill(ui, &p, t, soon, id("soon"), &label, false, t.faint, false);
             actions_left = soon.left() - 8.0;
+        }
+
+        // not under the question of a removal, which takes the corner while it is asked
+        if special && self.confirm_remove != Some(i) {
+            band(ui, &p, rect, color, id("special"));
         }
 
         // The engine in violet mono, then its status.
@@ -1575,6 +1660,30 @@ impl Hub {
         } else if ready && !handled && resp.clicked() {
             self.launch(i);
         }
+    }
+
+    /// The star after an app's name: always there on a favourite, on the others while the pointer is over them.
+    fn star(&mut self, ui: &mut egui::Ui, p: &egui::Painter, t: &Tokens, i: usize, name: Rect, hovered: bool) -> bool {
+        let on = self.favourites.contains(&i);
+        // while a removal is being confirmed, its question may pass over this place
+        if !(on || hovered) || self.confirm_remove == Some(i) {
+            return false;
+        }
+        let rect = Rect::from_center_size(pos2(name.right() + STAR_GAP, name.center().y), vec2(22.0, 22.0));
+        let resp = ui.interact(rect, ui.scope_id().with(("favourite", APPS[i].id)), Sense::click());
+        if resp.hovered() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+        let color = if resp.hovered() { t.ink_strong } else if on { t.accent_ink } else { t.faint };
+        paint_star(p, rect.center(), 7.0, color, on);
+        let resp = resp.on_hover_text(tr(if on { "hub.favourite_remove" } else { "hub.favourite_add" }));
+        if resp.clicked() {
+            self.toggle_favourite(i);
+            if let Some(dir) = settings::data_dir() {
+                save_favourites(&dir, &self.favourites);
+            }
+        }
+        resp.clicked()
     }
 
     /// The repair or update the card offers next to OPEN, if any.
@@ -1701,7 +1810,15 @@ impl Hub {
             let tint = if ready { Color32::WHITE } else { Color32::from_gray(150).lerp_to_gamma(Color32::WHITE, lift) };
             self.icons.paint(&p, i, tile, tint, t.line);
             let x = tile.right() + 14.0;
-            p.text(pos2(x, rect.center().y - 9.0), Align2::LEFT_CENTER, app.name, strong(15.0), t.ink_strong);
+            let name = p.text(pos2(x, rect.center().y - 9.0), Align2::LEFT_CENTER, app.name, strong(15.0), t.ink_strong);
+            if app.id == catalog::SPECIAL {
+                // a row is too low for the band: the word goes on a label, after the place of the star
+                let galley = p.layout_no_wrap(tr("hub.special"), FontId::proportional(11.0), BAND_INK);
+                let label = Rect::from_min_size(pos2(name.right() + 2.0 * STAR_GAP, name.center().y - 8.5), galley.size() + vec2(14.0, 3.0));
+                p.rect_filled(label, CornerRadius::same(8), color);
+                p.galley(label.center() - galley.size() / 2.0, galley, BAND_INK);
+                ui.interact(label, ui.scope_id().with(("row-special", app.id)), Sense::hover()).on_hover_text(tr("hub.special_hint"));
+            }
             p.text(pos2(x, rect.center().y + 10.0), Align2::LEFT_CENTER, app.tagline(), FontId::proportional(12.5), t.muted);
 
             let (status, status_color) = self.status_text(t, i);
@@ -1753,7 +1870,9 @@ impl Hub {
                 p.text(pos2(status_x, rect.center().y), Align2::LEFT_CENTER, status, FontId::proportional(12.5), status_color);
             }
             let ctx = ui.ctx().clone();
-            let (mut act_install, mut act_remove, mut handled) = (false, false, false);
+            let row_hovered = ui.rect_contains_pointer(rect);
+            let mut handled = self.star(ui, &p, t, i, name, row_hovered);
+            let (mut act_install, mut act_remove) = (false, false);
             if working {
                 let line = self.job_line(i).map(|(s, _)| s).unwrap_or_default();
                 let removing = self.job(i).is_some_and(|j| j.removing);
@@ -2016,6 +2135,67 @@ mod tests {
         assert!(!got.contains(&0), "an app on the PC is left alone");
         assert!(!got.contains(&1), "an app the release does not carry cannot be installed");
         assert_eq!(got.len(), APPS.iter().filter(|a| a.pack).count() - 2);
+    }
+
+    #[test]
+    fn favourites_are_remembered_in_order_and_unknown_apps_are_ignored() {
+        let dir = std::env::temp_dir().join(format!("swapcraft-favourites-{}", std::process::id()));
+        assert!(load_favourites(&dir).is_empty(), "no file, no favourites");
+        save_favourites(&dir, &[4, 0, 7]);
+        assert_eq!(load_favourites(&dir), [4, 0, 7]);
+        std::fs::write(dir.join(FAVOURITES), format!("gone-app\r\n{}\r\n\r\n{}\n{}\n", APPS[3].id, APPS[1].id, APPS[3].id)).unwrap();
+        assert_eq!(load_favourites(&dir), [3, 1], "an app that no longer exists, an empty line, the same app twice");
+        save_favourites(&dir, &[]);
+        assert!(load_favourites(&dir).is_empty());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_favourite_is_on_top_and_only_there() {
+        let ctx = egui::Context::default();
+        let mut hub = Hub::fresh(&ctx, std::env::temp_dir().join("swapcraft-fav-test"));
+        hub.favourites.clear();
+        hub.found = vec![None; APPS.len()];
+        assert!(hub.visible()[0].is_empty());
+        for i in [5, 2, 8] {
+            hub.toggle_favourite(i);
+        }
+        let groups = hub.visible();
+        assert_eq!(groups[0], [5, 2, 8], "in the order they were chosen, not by name");
+        let mut all = groups.concat();
+        all.sort_unstable();
+        assert_eq!(all, (0..APPS.len()).collect::<Vec<_>>(), "every app once");
+        hub.query = APPS[2].name.to_owned();
+        assert_eq!(hub.visible()[0], [2], "the search filters them too");
+        hub.query.clear();
+        hub.toggle_favourite(2);
+        hub.toggle_favourite(2);
+        assert_eq!(hub.favourites, [5, 8, 2], "chosen again, it goes last");
+    }
+
+    /// In the narrowest card (and in every language) the band, the star, REMOVE, the name and the tagline keep apart.
+    #[test]
+    fn the_band_covers_nothing_in_any_language() {
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        let i = APPS.iter().position(|a| a.id == catalog::SPECIAL).unwrap();
+        let _ = ctx.run_ui(Default::default(), |_| {});
+        let width = |text: &str, font: FontId| ctx.fonts_mut(|f| f.layout_no_wrap(text.to_owned(), font, Color32::WHITE).size().x);
+        let column = |key: &str, lang: usize| HUB_CATALOG.lines().find_map(|l| l.strip_prefix(key)?.strip_prefix('\t')).unwrap().split('\t').nth(lang).unwrap().to_owned();
+        let text_x = 18.0 + 48.0 + 14.0;
+        let star_end = text_x + width(APPS[i].name, strong(16.5)) + STAR_GAP + 11.0;
+        for lang in 0..5 {
+            let word = width(&column("hub.special", lang), strong(11.0));
+            // the length of the band along its inner edge
+            assert!(word + 8.0 < BAND_INNER * std::f32::consts::SQRT_2, "language {lang}: the word is {word} wide");
+            let remove = width(&column("hub.remove", lang), FontId::proportional(12.5)) + 8.0;
+            assert!(star_end <= CARD_MIN_W - BAND - 2.0 - remove, "language {lang}: the star ends at {star_end}, REMOVE is {remove} wide");
+            let tagline = width(&column("hub.app.scan-to-text.tagline", lang), FontId::proportional(13.0));
+            assert!(tagline <= CARD_MIN_W - 18.0 - text_x - 12.0, "language {lang}: the tagline is {tagline} wide");
+        }
+        // the band ends above OPEN, and the tagline (44 to 62 below the top) starts being cut only past its end
+        assert!(BAND < CARD_H - 18.0 - 30.0);
+        assert!(18.0 + 12.0 + 44.0 >= BAND);
     }
 
     /// One notification for each app installed or updated, or that failed to; none for a cancel or a removal.

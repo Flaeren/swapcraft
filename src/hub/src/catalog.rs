@@ -133,6 +133,9 @@ pub const APPS: &[App] = &[
     },
 ];
 
+/// The app that wears the "special" band: part of the suite, but born outside it, with a life of its own.
+pub const SPECIAL: &str = "scan-to-text";
+
 /// Looks for the portable build next to the hub (`apps/<folder>/<exe>`), or, in the source tree,
 /// in the app's own `dist` folder.
 pub fn locate(app: &App) -> Option<PathBuf> {
