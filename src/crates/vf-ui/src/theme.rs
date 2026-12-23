@@ -1,4 +1,4 @@
-//! SwapCraft colours, fonts and widget look. Since 0.5 the default is "Black": a black page, dark cards with
+//! SwapCraft colours, fonts and widget look. The default is "Black" (the night look): a black page, dark cards with
 //! rounded corners, pill buttons, Inter for text and IBM Plex Mono for the small technical print, the engine names
 //! in violet. "Same as Windows", the older dark grey and the light look stay in the settings.
 
@@ -9,6 +9,10 @@ use egui::{Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId,
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Tokens {
     pub dark: bool,
+    /// The night and paper looks, with their own card, drop panel and icon drawing. False for the older dark grey.
+    pub fresh: bool,
+    /// Text fields.
+    pub field: Color32,
     /// Page surface.
     pub bg: Color32,
     /// Wells.
@@ -51,8 +55,10 @@ impl Tokens {
     /// The dark grey look of 0.1 to 0.4.
     pub const DARK: Self = Self {
         dark: true,
+        fresh: false,
         bg: hex(0x121316),
         sunken: hex(0x060607),
+        field: hex(0x121316),
         ink: hex(0xf2f1ee),
         ink_strong: hex(0xffffff),
         muted: ink_alpha(0xf2f1ee, 153),
@@ -70,47 +76,53 @@ impl Tokens {
         engine_ink: hex(0xa5b4fc),
     };
 
-    /// The default since 0.5: black page, #121212 cards, warm white text, violet engine names.
+    /// The default: "night". Black page as since 0.5, cards one step up with a visible edge, and every text at
+    /// 4.5:1 or better on the surface it sits on.
     pub const BLACK: Self = Self {
         dark: true,
-        bg: hex(0x000000),
-        sunken: hex(0x0a0a0a),
-        ink: hex(0xe3e2e0),
-        ink_strong: hex(0xfaf9f6),
-        muted: hex(0x868684),
-        faint: hex(0x6a6a68),
-        line: hex(0x1e1e1d),
-        line_strong: hex(0x333333),
-        accent: hex(0x6366f1),
-        accent_ink: hex(0xcbb0f7),
-        invert_bg: hex(0xfaf9f6),
-        invert_fg: hex(0x080808),
-        good: hex(0x3fd6b8),
-        bad: hex(0xff6259),
-        card: hex(0x121212),
-        chip: hex(0x1e1e1d),
-        engine_ink: hex(0xcbb0f7),
+        fresh: true,
+        bg: hex(0x08080b),
+        sunken: hex(0x0f0f14),
+        field: hex(0x0f0f14),
+        ink: hex(0xe9e7e2),
+        ink_strong: hex(0xfbfaf6),
+        muted: hex(0xa9a7b0),
+        faint: hex(0x8b8993),
+        line: hex(0x282833),
+        line_strong: hex(0x4a4a58),
+        accent: hex(0xa9a6ff),
+        accent_ink: hex(0xc9b5f9),
+        invert_bg: hex(0xfbfaf6),
+        invert_fg: hex(0x0a0a0e),
+        good: hex(0x4fd8bc),
+        bad: hex(0xff7f76),
+        card: hex(0x131317),
+        chip: hex(0x1d1d24),
+        engine_ink: hex(0xc9b5f9),
     };
 
+    /// The light look: "paper". Ink on warm paper, the app plates engraved in each app's own ink.
     pub const LIGHT: Self = Self {
         dark: false,
-        bg: hex(0xf2f1ee),
-        sunken: hex(0xe9e8e4),
-        ink: hex(0x101014),
-        ink_strong: hex(0x000000),
-        muted: ink_alpha(0x101014, 158),
-        faint: ink_alpha(0x101014, 107),
-        line: ink_alpha(0x101014, 41),
-        line_strong: ink_alpha(0x101014, 102),
-        accent: hex(0x4f46e5),
+        fresh: true,
+        bg: hex(0xefede7),
+        sunken: hex(0xe6e3da),
+        field: hex(0xfcfbf8),
+        ink: hex(0x1a1a2e),
+        ink_strong: hex(0x0d0d1f),
+        muted: hex(0x4f4e66),
+        faint: hex(0x63627a),
+        line: hex(0xd9d5ca),
+        line_strong: hex(0xa9a596),
+        accent: hex(0x4338ca),
         accent_ink: hex(0x4338ca),
-        invert_bg: hex(0x101014),
-        invert_fg: hex(0xf2f1ee),
-        good: hex(0x0a7563),
-        bad: hex(0xb3261e),
-        card: hex(0xfbfaf8),
-        chip: hex(0xe4e3df),
-        engine_ink: hex(0x6d28d9),
+        invert_bg: hex(0x1a1a2e),
+        invert_fg: hex(0xfcfbf8),
+        good: hex(0x0a6655),
+        bad: hex(0xa8221b),
+        card: hex(0xfcfbf8),
+        chip: hex(0xe6e3da),
+        engine_ink: hex(0x5b21b6),
     };
 
     pub fn get(ctx: &egui::Context) -> Self {
@@ -268,7 +280,7 @@ fn visuals(t: &Tokens) -> Visuals {
     v.panel_fill = t.bg;
     v.window_fill = t.card;
     v.extreme_bg_color = t.sunken;
-    v.text_edit_bg_color = Some(t.bg);
+    v.text_edit_bg_color = Some(t.field);
     v.faint_bg_color = t.card;
     v.window_stroke = Stroke::new(1.0, t.line_strong);
     v.window_corner_radius = CornerRadius::same(12);

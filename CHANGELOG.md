@@ -2,6 +2,14 @@
 
 All notable changes to SwapCraft (formerly voidflare) are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Changed
+
+- **A new look for the dark and light themes.** Black keeps the black page and gets cards with a visible edge, a soft light in each app's colour and orbits in the drop panel. Light becomes warm paper with ink, with the app plates printed in each app's own colour. Small text is easier to read in both. The older dark grey theme stays as it was.
+- The butterfly in the header stands on the page, without its black square (not in the dark grey theme).
+- After a conversion the file's tile turns over and shows the new format.
+
 ## [0.11.2] - 2026-12-16
 
 ### Added
