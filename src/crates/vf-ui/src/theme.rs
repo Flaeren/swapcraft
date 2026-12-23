@@ -288,7 +288,12 @@ fn visuals(t: &Tokens) -> Visuals {
     v.override_text_color = Some(t.ink);
     v.hyperlink_color = t.engine_ink;
     // selected toggles (Grid | List) and selected text: a grey pill, not the indigo of the flame
-    v.selection.bg_fill = t.line_strong;
+    // the edge colour is too heavy as a fill on the new looks: their selected button gets a quieter one
+    v.selection.bg_fill = match (t.fresh, t.dark) {
+        (true, false) => hex(0xd5d1c4),
+        (true, true) => hex(0x32323e),
+        (false, _) => t.line_strong,
+    };
     v.selection.stroke = Stroke::new(1.0, t.ink_strong);
     for (w, fill, stroke, fg) in [
         (&mut v.widgets.noninteractive, t.card, t.line, t.muted),
