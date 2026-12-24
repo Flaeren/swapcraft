@@ -134,6 +134,8 @@ impl Hub {
     pub(crate) fn start_recipe(&mut self, r: Recipe, files: Vec<PathBuf>) {
         self.log.clear();
         self.last_dir = None;
+        // a recipe has no single new format to turn the file tile into
+        self.target = None;
         self.log.push((trf("rec.running", &[("name", &r.name), ("n", &files.len().to_string())]), Kind::Plain));
         let (tx, rx) = mpsc::channel();
         self.cancel = Arc::new(AtomicBool::new(false));

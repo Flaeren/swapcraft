@@ -3,6 +3,7 @@
 
 mod catalog;
 mod icons;
+mod look;
 mod menu;
 mod notify;
 mod recipes;
@@ -241,6 +242,8 @@ struct Hub {
     log: Vec<(String, Kind)>,
     progress: (usize, usize),
     last_dir: Option<PathBuf>,
+    /// The format picked in the drop panel for the waiting files: the file's tile turns into it when the run ends well.
+    target: Option<&'static str>,
     icons: icons::AppIcons,
     mark: icons::Mark,
     /// The settings window and the first-run welcome dialog.
@@ -380,7 +383,8 @@ impl Hub {
             log: Vec::new(),
             progress: (0, 0),
             last_dir: None,
-            icons: icons::AppIcons::new(ctx, &APPS.iter().map(|a| a.id).collect::<Vec<_>>()),
+            target: None,
+            icons: icons::AppIcons::new(ctx, &APPS.iter().map(|a| (a.id, a.color, a.ink)).collect::<Vec<_>>()),
             mark: icons::Mark::new(ctx),
             // test hook, like VOIDFLARE_RELEASES_URL: VOIDFLARE_HUB_TAB=settings starts with the settings open
             settings: {
@@ -547,6 +551,7 @@ impl Hub {
     fn set_files(&mut self, paths: &[PathBuf]) {
         self.log.clear();
         self.last_dir = None;
+        self.target = None;
         self.progress = (0, 0);
         self.files = job::collect(paths, &routes::known_exts(), false);
         self.bytes = self.files.iter().filter_map(|f| std::fs::metadata(f).ok()).map(|m| m.len()).sum();
@@ -876,6 +881,10 @@ impl Hub {
         if let Some(all) = drain(rx, &mut self.log, &mut self.progress) {
             self.running = false;
             self.rx = None;
+            // nothing was written: the tile stays the file it was
+            if all.iter().all(|o| o.result.is_err()) {
+                self.target = None;
+            }
             finish(&all, &mut self.log, false);
             self.last_dir = all
                 .iter()
@@ -887,6 +896,7 @@ impl Hub {
 
     fn convert(&mut self, route: usize) {
         let r = &routes::ROUTES[route];
+        self.target = Some(r.label);
         let (mine, other): (Vec<PathBuf>, Vec<PathBuf>) = self.files.iter().cloned().partition(|f| r.from.contains(&routes::ext_of(f).as_str()));
         self.log.clear();
         self.last_dir = None;
@@ -922,14 +932,8 @@ impl Hub {
         let rect = Rect::from_min_max(outer.min + vec2(PAD, 8.0), outer.max - vec2(PAD, 16.0));
         let zone = ui.interact(rect, ui.scope_id().with("drop-zone"), if has_files || self.running { Sense::hover() } else { Sense::click() });
         let lit = ui.ctx().animate_bool_with_time(ui.scope_id().with("drop-lit"), hovering || (zone.hovered() && !has_files), 0.2);
-        // A card like the app cards; it takes the indigo of the flame while a file is over it.
-        ui.painter().rect(
-            rect,
-            CornerRadius::same(12),
-            t.card.lerp_to_gamma(t.accent, 0.08 * lit),
-            egui::Stroke::new(1.0, t.line.lerp_to_gamma(t.accent, 0.8 * lit)),
-            StrokeKind::Inside,
-        );
+        // A card like the app cards; it takes the accent while a file is over it.
+        look::drop_panel(ui.painter(), t, rect, lit, has_files);
         if zone.hovered() && !has_files {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }
@@ -975,6 +979,7 @@ impl Hub {
                     self.files.clear();
                     self.log.clear();
                     self.last_dir = None;
+                    self.target = None;
                 }
                 if let Some(dir) = self.last_dir.clone()
                     && widgets::button(ui, &tr("hub.open_folder")).clicked()
@@ -989,7 +994,11 @@ impl Hub {
         ui.add_space(8.0);
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 16.0;
-            file_tile(ui, t, &ext, n);
+            // turns over once, from the file's type to the new one, when the run has ended
+            let goal = if self.target.is_some() && !self.running { 1.0 } else { 0.0 };
+            let turn = ui.ctx().animate_value_with_time(ui.scope_id().with("tile-turn"), goal, if goal > 0.0 { 0.6 } else { 0.0 });
+            let new = self.target.map(|label| label.split(|c: char| !c.is_alphanumeric()).next().unwrap_or(label).to_lowercase());
+            file_tile(ui, t, &ext, new.as_deref(), turn, n);
             ui.vertical(|ui| {
                 let name = |f: &PathBuf| f.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                 if n == 1 {
@@ -1019,7 +1028,8 @@ impl Hub {
             ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
             for i in routes::targets(&ext) {
                 let route = &routes::ROUTES[i];
-                let button = chip(ui, t, &routes::shown_label(route.label), !self.running);
+                let picked = t.fresh && self.target == Some(route.label);
+                let button = chip(ui, t, &routes::shown_label(route.label), !self.running, picked);
                 // data conversions have no app with more options: no hint for them
                 let button = match APPS.iter().find(|a| a.id == route.app) {
                     Some(app) => button.on_hover_text(trf("hub.default_hint", &[("app", app.name)])),
@@ -1086,10 +1096,10 @@ fn chip_rows(ui: &egui::Ui, labels: &[String], width: f32) -> usize {
 }
 
 /// A format chip in the drop panel: a grey pill that turns warm white under the pointer.
-fn chip(ui: &mut egui::Ui, t: &Tokens, label: &str, enabled: bool) -> egui::Response {
+fn chip(ui: &mut egui::Ui, t: &Tokens, label: &str, enabled: bool, picked: bool) -> egui::Response {
     let id = ui.next_auto_id();
     let over = ui.ctx().read_response(id).is_some_and(|r| r.hovered()) && enabled;
-    let (fill, ink) = if over { (t.invert_bg, t.invert_fg) } else { (t.chip, t.ink) };
+    let (fill, ink) = if over || picked { (t.invert_bg, t.invert_fg) } else { (t.chip, t.ink) };
     let b = egui::Button::new(RichText::new(label).font(FontId::proportional(13.0)).color(ink)).fill(fill).stroke(egui::Stroke::NONE).min_size(vec2(0.0, 32.0));
     ui.add_enabled(enabled, b)
 }
@@ -1110,7 +1120,8 @@ fn pill(ui: &mut egui::Ui, p: &egui::Painter, t: &Tokens, rect: Rect, id: egui::
         p.rect_filled(rect, round, t.invert_bg);
         p.text(rect.center(), Align2::CENTER_CENTER, label, strong(12.5), t.invert_fg);
     } else {
-        p.rect(rect, round, Color32::TRANSPARENT, egui::Stroke::new(1.0, t.line_strong), StrokeKind::Inside);
+        let fill = if t.fresh { t.chip } else { Color32::TRANSPARENT };
+        p.rect(rect, round, fill, egui::Stroke::new(1.0, t.line_strong), StrokeKind::Inside);
         p.text(rect.center(), Align2::CENTER_CENTER, label, strong(12.5), ink);
     }
     r
@@ -1169,16 +1180,43 @@ fn kind_color(ext: &str) -> Color32 {
 }
 
 /// The file's icon: a rounded tile with the extension in its colour, with a second tile behind it for several files.
-fn file_tile(ui: &mut egui::Ui, t: &Tokens, ext: &str, count: usize) {
+/// `turn` goes from 0 (the file's own type, `ext`) to 1 (`new`, what it was converted to): the tile turns on its
+/// vertical axis and changes side half way.
+fn file_tile(ui: &mut egui::Ui, t: &Tokens, ext: &str, new: Option<&str>, turn: f32, count: usize) {
     let (rect, _) = ui.allocate_exact_size(vec2(60.0, 66.0), Sense::hover());
-    let tile = Rect::from_min_size(rect.min + vec2(4.0, 8.0), vec2(48.0, 56.0));
-    let color = kind_color(ext);
+    let full = Rect::from_min_size(rect.min + vec2(4.0, 8.0), vec2(48.0, 56.0));
+    let turn = if t.fresh { turn } else { 0.0 };
+    let ext = match new {
+        Some(new) if turn >= 0.5 => new,
+        _ => ext,
+    };
+    let width = (turn * std::f32::consts::PI).cos().abs().max(0.04);
+    let tile = Rect::from_center_size(full.center(), vec2(full.width() * width, full.height()));
+    let color = if t.dark { kind_color(ext) } else { kind_ink(ext) };
     let p = ui.painter();
     if count > 1 {
-        p.rect_filled(tile.translate(vec2(6.0, -6.0)), CornerRadius::same(9), t.chip.gamma_multiply(0.6));
+        p.rect_filled(full.translate(vec2(6.0, -6.0)), CornerRadius::same(9), t.chip.gamma_multiply(0.6));
     }
-    p.rect_filled(tile, CornerRadius::same(9), t.chip);
-    p.text(tile.center(), Align2::CENTER_CENTER, ext.to_uppercase(), mono(if ext.len() > 4 { 10.0 } else { 12.0 }), color);
+    if t.fresh {
+        p.rect(tile, CornerRadius::same(9), if t.dark { t.chip } else { t.card }, egui::Stroke::new(1.0, color.gamma_multiply(0.7)), StrokeKind::Inside);
+    } else {
+        p.rect_filled(tile, CornerRadius::same(9), t.chip);
+    }
+    if width > 0.35 {
+        p.text(tile.center(), Align2::CENTER_CENTER, ext.to_uppercase(), mono(if ext.len() > 4 { 10.0 } else { 12.0 }), color);
+    }
+}
+
+/// [`kind_color`] as ink on paper.
+fn kind_ink(ext: &str) -> Color32 {
+    match ext {
+        "docx" | "doc" | "rtf" | "odt" => Color32::from_rgb(0x1d, 0x5f, 0xc4),
+        "xlsx" | "csv" | "tsv" => Color32::from_rgb(0x17, 0x70, 0x4a),
+        "pptx" | "deckcraft" => Color32::from_rgb(0x9c, 0x47, 0x0c),
+        "pdf" => Color32::from_rgb(0xb5, 0x2f, 0x2f),
+        "dwg" => Color32::from_rgb(0x0e, 0x6e, 0x78),
+        _ => Color32::from_rgb(0x52, 0x52, 0x5e),
+    }
 }
 
 /// «SwapCraft by voidflare»: «Swap» in the text colour, «Craft» shading through the voidflare indigos letter by
@@ -1191,7 +1229,11 @@ fn wordmark(p: &egui::Painter, t: &Tokens, left: egui::Pos2) -> Rect {
     let gap = 1.0;
     let top = left.y - (size.y + gap + by.size().y) / 2.0;
     p.galley(pos2(left.x, top), swap, t.ink_strong);
-    let (from, to) = if t.dark { (Color32::from_rgb(0x81, 0x8c, 0xf8), Color32::from_rgb(0xc7, 0xd2, 0xfe)) } else { (Color32::from_rgb(0x43, 0x38, 0xca), Color32::from_rgb(0x63, 0x66, 0xf1)) };
+    let (from, to) = match (t.fresh, t.dark) {
+        (false, _) => (Color32::from_rgb(0x81, 0x8c, 0xf8), Color32::from_rgb(0xc7, 0xd2, 0xfe)),
+        (true, true) => (Color32::from_rgb(0x8b, 0x90, 0xf8), Color32::from_rgb(0xcf, 0xd5, 0xfe)),
+        (true, false) => (Color32::from_rgb(0x37, 0x30, 0xa3), Color32::from_rgb(0x4c, 0x42, 0xd6)),
+    };
     let mut x = left.x + size.x;
     let craft = ["C", "r", "a", "f", "t"];
     for (i, ch) in craft.iter().enumerate() {
@@ -1227,7 +1269,7 @@ impl Hub {
         if !self.settings.show_welcome() && settings::gear_button(ui, t, gear) {
             self.settings.open();
         }
-        let w = self.mark.paint(ui.painter(), c.x, c.y, 44.0);
+        let w = self.mark.paint(ui.painter(), c.x, c.y, 44.0, t.fresh, t.dark);
         let word = wordmark(ui.painter(), t, pos2(c.x + w + 12.0, c.y));
         // Apps | Recipes: pills right of the wordmark.
         let mut x = word.right() + 32.0;
@@ -1468,19 +1510,16 @@ impl Hub {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }
         let lift = ui.ctx().animate_bool_with_time(ui.scope_id().with(("lift", app.id)), hovered, 0.2);
-        let color = rgb(app.color);
+        // on paper the app's colour is its ink: the bright one does not read on white
+        let color = rgb(if t.dark { app.color } else { app.ink });
+        // the card under the pointer comes up two points
+        let rect = if t.fresh { rect.translate(vec2(0.0, -2.0 * lift)) } else { rect };
         // Apps that are not available are drawn in greys, and in colour while the pointer is over them.
         let accent = if ready { color } else { t.muted.lerp_to_gamma(color, lift) };
 
         // The card lights up in the app's own colour: a tint, the border, and a bar along the top.
+        look::card(ui.painter(), t, rect, accent, lift);
         let p = ui.painter_at(rect.expand(1.0));
-        p.rect(
-            rect,
-            CornerRadius::same(12),
-            t.card.lerp_to_gamma(accent, 0.07 * lift),
-            egui::Stroke::new(1.0, t.line.lerp_to_gamma(accent, 0.55 * lift)),
-            StrokeKind::Inside,
-        );
         if lift > 0.0 {
             let w = (rect.width() - 24.0) * lift;
             p.rect_filled(Rect::from_min_size(pos2(rect.center().x - w / 2.0, rect.top()), vec2(w, 2.0)), CornerRadius::same(1), accent);
@@ -1490,7 +1529,16 @@ impl Hub {
         // Icon, name and tagline.
         let tile = Rect::from_min_size(inner.min, vec2(48.0, 48.0));
         let tint = if ready { Color32::WHITE } else { Color32::from_gray(150).lerp_to_gamma(Color32::WHITE, lift) };
-        self.icons.paint(&p, i, tile, tint, t.line);
+        let tint = if t.fresh && !ready { Color32::WHITE.gamma_multiply(0.72 + 0.28 * lift) } else { tint };
+        if t.fresh {
+            look::plate(&p, t, tile, accent, lift);
+        }
+        let edge = match (t.fresh, t.dark) {
+            (false, _) => t.line,
+            (true, true) => Color32::from_white_alpha(20),
+            (true, false) => color.gamma_multiply(0.25 + 0.45 * lift),
+        };
+        self.icons.paint(&p, i, tile, tint, edge, !t.dark);
         let text_x = tile.right() + 14.0;
         let special = app.id == catalog::SPECIAL;
         // the band cuts the corner: the tagline ends before it
@@ -1618,7 +1666,8 @@ impl Hub {
 
         // not under the question of a removal, which takes the corner while it is asked
         if special && self.confirm_remove != Some(i) {
-            band(ui, &p, rect, color, id("special"));
+            // the band keeps the bright colour in both looks: its word is dark
+            band(ui, &p, rect, rgb(app.color), id("special"));
         }
 
         // The engine in violet mono, then its status.
@@ -1808,7 +1857,7 @@ impl Hub {
 
             let tile = Rect::from_center_size(pos2(rect.left() + PAD + 20.0, rect.center().y), vec2(44.0, 44.0));
             let tint = if ready { Color32::WHITE } else { Color32::from_gray(150).lerp_to_gamma(Color32::WHITE, lift) };
-            self.icons.paint(&p, i, tile, tint, t.line);
+            self.icons.paint(&p, i, tile, tint, t.line, !t.dark);
             let x = tile.right() + 14.0;
             let name = p.text(pos2(x, rect.center().y - 9.0), Align2::LEFT_CENTER, app.name, strong(15.0), t.ink_strong);
             if app.id == catalog::SPECIAL {
