@@ -157,6 +157,14 @@ fn run_in(tmp: &Path, spec: &Spec, src: &Path, out_dir: &Path, note: &dyn Fn(Str
         }
     }
     cmd.args(&args);
+    if spec.cli.file_stem().is_some_and(|s| s == "vectorcraft-cli") {
+        // nothing of this run is kept in the user's VectorCraft settings; a picture of a drawing at 150 dpi
+        // (the engine's 72 makes a small sheet come out tiny)
+        cmd.env("VECTORCRAFT_NO_PREFS", "1");
+        if spec.out_ext == "png" {
+            cmd.args(["--ppi", "150"]);
+        }
+    }
     for (k, v) in &spec.env {
         cmd.env(k, v);
     }

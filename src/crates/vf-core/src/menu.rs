@@ -265,6 +265,21 @@ pub fn points_here(exe: &Path) -> bool {
     nemo_action_path().and_then(|p| fs::read_to_string(p).ok()).is_some_and(|t| t.contains(&format!("Exec=\"{}\"", exe.display())))
 }
 
+/// The hub the menu starts, when that can be told: from the drag-and-drop menu's file on Windows (absent in a build
+/// without the DLL), from Nemo's action on Linux.
+pub fn target() -> Option<PathBuf> {
+    if cfg!(windows) {
+        let text = fs::read_to_string(dragmenu::path()?).ok()?;
+        return dragmenu::Config::parse(&text).map(|c| c.exe);
+    }
+    nemo_target(&fs::read_to_string(nemo_action_path()?).ok()?)
+}
+
+fn nemo_target(action: &str) -> Option<PathBuf> {
+    let line = action.lines().find_map(|l| l.strip_prefix("Exec=\""))?;
+    line.rsplit_once('"').map(|(exe, _)| PathBuf::from(exe))
+}
+
 /// Nemo's action file: `$XDG_DATA_HOME/nemo/actions/swapcraft.nemo_action` (normally `~/.local/share/...`).
 pub fn nemo_action_path() -> Option<PathBuf> {
     let base = std::env::var_os("XDG_DATA_HOME")
@@ -552,6 +567,12 @@ mod tests {
 
     fn texts() -> Texts {
         Texts { title: "Convert with voidflare".into(), recipe: "Recipe: {name}".into(), open_in: "Open in {app}…".into(), here: "Convert here with voidflare".into() }
+    }
+
+    #[test]
+    fn the_program_is_read_back_from_the_nemo_action() {
+        let exe = Path::new("/opt/Swap Craft \"2\"/swapcraft");
+        assert_eq!(nemo_target(&nemo_action(exe, "Convert", &["pdf"])), Some(exe.to_path_buf()));
     }
 
     #[test]

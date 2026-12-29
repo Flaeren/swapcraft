@@ -95,6 +95,16 @@ pub const APPS: &[App] = &[
         pack: true,
     },
     App {
+        id: "vector-converter",
+        name: "Vector Converter",
+        engine: "VectorCraft",
+        with: None,
+        color: [0x8f, 0x9b, 0xff],
+        ink: [0x34, 0x3f, 0xa6],
+        exe: None,
+        pack: true,
+    },
+    App {
         id: "audio-converter",
         name: "Audio Converter",
         engine: "SoundCraft",

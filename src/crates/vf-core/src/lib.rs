@@ -29,6 +29,7 @@ pub mod pdfmerge;
 pub mod pdfslim;
 pub mod platform;
 pub mod recipe;
+pub mod relocate;
 pub mod routes;
 pub mod sheet;
 pub mod shortcuts;

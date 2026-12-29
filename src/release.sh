@@ -51,7 +51,8 @@ printf '%-56s %s\n' "swapcraft-hub-$version-$tag.zip" "$(du -h "$out/swapcraft-h
 
 declare -A names=(
   [word-to-pdf]="Word to PDF" [excel-to-pdf]="Excel to PDF" [slides-to-pdf]="Slides to PDF" [pdf-tools]="PDF Tools"
-  [dwg-to-pdf]="DWG to PDF" [image-converter]="Image Converter" [audio-converter]="Audio Converter"
+  [dwg-to-pdf]="DWG to PDF" [image-converter]="Image Converter" [vector-converter]="Vector Converter"
+  [audio-converter]="Audio Converter"
   [video-converter]="Video Converter" [ebook-converter]="E-book Converter" [mail-converter]="Mail Converter" [scan-to-text]="OCRoid"
 )
 packs=()

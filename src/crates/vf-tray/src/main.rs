@@ -73,6 +73,7 @@ fn main() {
             }
         }
         _ => {
+            follow_the_folder();
             if let Err(e) = linux::run() {
                 draw::log(&format!("stopped: {e}"));
                 eprintln!("swapcraft-tray: {e}");
@@ -143,11 +144,30 @@ fn main() {
             if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
                 return;
             }
+            follow_the_folder();
             if let Err(e) = bar::run() {
                 gfx::log(&format!("stopped: {e}"));
             }
         }
     }
+}
+
+/// The SwapCraft folder is portable and this program keeps running: when the folder is moved, the hub at the new
+/// place repairs the links and starts the bar again from there (see `vf_core::relocate`).
+#[cfg(any(windows, target_os = "linux"))]
+fn follow_the_folder() {
+    // a program's current folder cannot be moved on Windows: never sit inside SwapCraft's
+    let _ = std::env::set_current_dir(std::env::temp_dir());
+    let Some(home) = vf_core::relocate::Home::here() else { return };
+    std::thread::spawn(move || {
+        loop {
+            std::thread::sleep(std::time::Duration::from_secs(5));
+            let Some(hub) = home.moved_to().and_then(|now| vf_core::layout::home_of(&now)).map(|d| d.join(vf_core::update::HUB_NAME)) else { continue };
+            if hub.is_file() && std::process::Command::new(&hub).arg("--relocate").current_dir(std::env::temp_dir()).spawn().is_ok() {
+                return;
+            }
+        }
+    });
 }
 
 /// With `windows_subsystem = "windows"` there is no console; when started from one, print into it.
