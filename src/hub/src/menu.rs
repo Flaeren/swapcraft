@@ -56,6 +56,39 @@ pub fn uninstall() -> Result<(), String> {
     Ok(())
 }
 
+/// The SwapCraft folder was moved: points the shortcuts, the right-click menu and the start with the computer at
+/// this hub. Links to a SwapCraft that still exists (a second copy) are left alone, except the start with the
+/// computer, which follows the hub that was opened last.
+pub fn repair_links() {
+    let Ok(exe) = std::env::current_exe() else { return };
+    crate::settings::keep_tray_pointing_here();
+    vf_core::relocate::repair_shortcuts(&exe);
+    if menu::installed() && menu::target().is_some_and(|old| !old.exists()) {
+        let _ = install();
+    }
+}
+
+/// `--relocate`, sent by the drop bar when it sees that its folder moved: the bar that is running still looks for
+/// the engines in the old place, so it is closed and started again from here.
+fn relocate() {
+    let running = vf_core::tray::running();
+    if running {
+        vf_core::tray::stop();
+        for _ in 0..50 {
+            if !vf_core::tray::running() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+    }
+    repair_links();
+    if running
+        && let Some(tray) = std::env::current_exe().ok().and_then(|e| vf_core::tray::exe_beside(&e))
+    {
+        let _ = vf_core::tray::start(&tray);
+    }
+}
+
 /// The menu was added by a hub without the drag-and-drop part (0.4.0), and this one has its DLL: add the drag-and-drop
 /// part by writing the menu again, in the background. Nothing happens when the menu is not added.
 pub fn upgrade_if_needed() {
@@ -92,6 +125,10 @@ pub fn run_from_args() -> Option<eframe::Result> {
     match args.first().map(String::as_str) {
         Some("--add-menu") => std::process::exit(if install().is_ok() { 0 } else { 1 }),
         Some("--remove-menu") => std::process::exit(if uninstall().is_ok() { 0 } else { 1 }),
+        Some("--relocate") => {
+            relocate();
+            return Some(Ok(()));
+        }
         Some("--run") => {}
         // Nemo's action: `--choose <files...>`, all the selected files at once; the window asks what to make
         Some("--choose") => {

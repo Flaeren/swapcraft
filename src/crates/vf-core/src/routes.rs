@@ -8,7 +8,7 @@ use std::sync::{Arc, mpsc};
 
 use crate::dwg::{self, SheetOptions};
 use crate::ebook::{self, Kind};
-use crate::engine::{CADCRAFT, DECKCRAFT, Engine, FILMCRAFT, GRIDCRAFT, PDFCRAFT, PHOTOCRAFT, SOUNDCRAFT, WORDCRAFT};
+use crate::engine::{CADCRAFT, DECKCRAFT, Engine, FILMCRAFT, GRIDCRAFT, PDFCRAFT, PHOTOCRAFT, SOUNDCRAFT, VECTORCRAFT, WORDCRAFT};
 use crate::job::{self, Event, Item, Spec, Task};
 use crate::mail;
 use crate::pdf::{self, Export};
@@ -74,6 +74,10 @@ pub const AUDIO_EXTS: &[&str] = &["wav", "wave", "bwf", "rf64", "aif", "aiff", "
 /// target (no route has that label). Checked on a real iPhone photo, see `real_heic_photo_converts`.
 pub const IMAGE_EXTS: &[&str] = &["png", "jpg", "jpeg", "webp", "tif", "tiff", "bmp", "gif", "tga", "ico", "psd", "exr", "hdr", "dds", "dpx", "pnm", "ppm", "qoi", "heic", "heif"];
 
+/// Vector drawings VectorCraft reads (checked with the real engine, see the `vector_formats` test). PDF is left to
+/// PDF Tools.
+pub const VECTOR_EXTS: &[&str] = &["svg", "svgz", "ai", "eps", "dxf", "emf", "wmf"];
+
 pub const ROUTES: &[Route] = &[
     Route { from: DOCS, label: "PDF", app: "word-to-pdf", job: Job::Engine(WORDCRAFT, "pdf") },
     Route { from: SHEETS, label: "PDF", app: "excel-to-pdf", job: Job::Sheet("pdf") },
@@ -128,6 +132,10 @@ pub const ROUTES: &[Route] = &[
     Route { from: &["pst"], label: "MBOX", app: "mail-converter", job: Job::Pst(mail::Kind::Mbox) },
     Route { from: &["pst"], label: "Calendar (ICS)", app: "mail-converter", job: Job::Pst(mail::Kind::Ics) },
     Route { from: &["pst"], label: "Contacts (VCF)", app: "mail-converter", job: Job::Pst(mail::Kind::Vcf) },
+    Route { from: VECTOR_EXTS, label: "PDF", app: "vector-converter", job: Job::Engine(VECTORCRAFT, "pdf") },
+    Route { from: VECTOR_EXTS, label: "SVG", app: "vector-converter", job: Job::Engine(VECTORCRAFT, "svg") },
+    Route { from: VECTOR_EXTS, label: "PNG", app: "vector-converter", job: Job::Engine(VECTORCRAFT, "png") },
+    Route { from: VECTOR_EXTS, label: "DXF", app: "vector-converter", job: Job::Engine(VECTORCRAFT, "dxf") },
     // No app has more options for these: `app` names none of the installed ones.
     Route { from: DATA, label: "JSON", app: "data", job: Job::Data("json") },
     Route { from: DATA, label: "YAML", app: "data", job: Job::Data("yaml") },
@@ -437,6 +445,9 @@ mod tests {
         assert_eq!(targets("yml").len(), 3, "a .yml is already a yaml: json, toml, csv");
         assert_eq!(targets("csv").iter().filter(|&&i| ROUTES[i].app == "data").count(), 3, "json, yaml, toml");
         assert!(!targets("jpeg").iter().any(|&i| route_id(&ROUTES[i]) == "jpg"), "a .jpeg is already a jpg");
+        assert_eq!(targets("eps").len(), 4, "pdf, svg, png, dxf");
+        assert_eq!(targets("svg").len(), 3, "an svg is already an svg");
+        assert_eq!(targets("dxf").len(), 3);
         assert!(targets("xyz").is_empty());
         assert_eq!(targets("eml").len(), 2, "pdf and mbox");
         assert_eq!(targets("mbox").len(), 2, "pdf and eml messages");
@@ -578,6 +589,36 @@ mod tests {
             let again = run_route(back, &out, &dir.join("back"), &|_| {}).unwrap_or_else(|e| panic!("{} -> wav: {e}", route.label));
             assert!(again.is_file());
         }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Every vector format the app takes is made by the real VectorCraft from a small SVG and read back (skipped
+    /// without VectorCraft). `svgz` is only read, so it is made here by the engine's own export.
+    #[test]
+    fn vector_formats() {
+        let Some(cli) = VECTORCRAFT.find() else { return };
+        let dir = std::env::temp_dir().join(format!("vf_vector_formats_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let src = dir.join("disegno città.svg");
+        let svg = br##"<svg xmlns="http://www.w3.org/2000/svg" width="100mm" height="60mm" viewBox="0 0 100 60"><rect x="5" y="5" width="40" height="30" fill="none" stroke="#f00"/><circle cx="70" cy="30" r="20" fill="#06c"/></svg>"##;
+        std::fs::write(&src, svg).unwrap();
+        for i in targets("svg") {
+            let route = &ROUTES[i];
+            let out = run_route(route, &src, &dir, &|_| {}).unwrap_or_else(|e| panic!("svg -> {}: {e}", route.label));
+            assert!(std::fs::metadata(&out).unwrap().len() > 100, "{}", route.label);
+        }
+        for ext in ["ai", "eps", "emf", "wmf", "svgz"] {
+            let made = dir.join(format!("fatto.{ext}"));
+            let spec = Spec { cli: cli.clone(), out_ext: ext.to_owned(), extra_args: vec![], env: vec![] };
+            let file = job::convert_one(&spec, &src, &dir).unwrap_or_else(|e| panic!("svg -> {ext}: {e}"));
+            std::fs::rename(file, &made).unwrap();
+            let out = run_route(find_route(ext, "pdf").unwrap(), &made, &dir, &|_| {}).unwrap_or_else(|e| panic!("{ext} -> pdf: {e}"));
+            assert!(std::fs::read(&out).unwrap().starts_with(b"%PDF-"), "{ext}");
+        }
+        let dxf = run_route(find_route("svg", "dxf").unwrap(), &src, &dir, &|_| {}).unwrap();
+        let back = run_route(find_route("dxf", "svg").unwrap(), &dxf, &dir.join("back"), &|_| {}).unwrap();
+        assert!(std::fs::read_to_string(back).unwrap().contains("<path"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

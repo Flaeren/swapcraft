@@ -40,7 +40,7 @@
   <a href="https://swapcraft.voidflare.app"><img src="docs/img/hub.png" alt="The SwapCraft hub: the area to drop files on and the installed apps" width="720"></a>
 </p>
 
-**SwapCraft** (by voidflare) takes a file and offers the formats it can become. Your files never leave your PC, there is no account, and you need no Microsoft Office. It is a small hub plus eleven apps, and you install only the ones you use: each app is a separate download, and it either comes with its own conversion engine or, if your PC already has a version of ArtCraft that we have tested, uses that one instead of downloading a second copy. It also works from where you already are: the right-click menu on a file, a right-button drag onto a folder, a drop bar on the screen edge (several files can become one PDF), the command line, and AI assistants through MCP.
+**SwapCraft** (by voidflare) takes a file and offers the formats it can become. Your files never leave your PC, there is no account, and you need no Microsoft Office. It is a small hub plus twelve apps, and you install only the ones you use: each app is a separate download, and it either comes with its own conversion engine or, if your PC already has a version of ArtCraft that we have tested, uses that one instead of downloading a second copy. It also works from where you already are: the right-click menu on a file, a right-button drag onto a folder, a drop bar on the screen edge (several files can become one PDF), the command line, and AI assistants through MCP.
 
 SwapCraft is built the way the [ArtCraft](https://getartcraft.com) apps are: in Rust, with the same egui interface the Craft launchers use, and on top of the suite's own command-line engines (WordCraft, GridCraft, DeckCraft, PdfCraft, CADCraft, PhotoCraft, SoundCraft, FilmCraft, MailCraft and VectorCraft), which do the converting. Scans and photos are read by [OCRoid](https://github.com/Flaeren/ocroid), our own offline OCR engine.
 
@@ -54,7 +54,7 @@ SwapCraft is built the way the [ArtCraft](https://getartcraft.com) apps are: in 
   <img src="docs/img/recipes.png" alt="The SwapCraft hub on the Recipes tab: a three-step recipe that converts, merges and shrinks" width="720">
 </p>
 
-> **Status:** early (v0.11.3). The programs are not code-signed yet, so Windows SmartScreen may warn on first run (see Quick start).
+> **Status:** early (v0.11.4). The programs are not code-signed yet, so Windows SmartScreen may warn on first run (see Quick start).
 
 ## Principles
 
@@ -93,6 +93,7 @@ SwapCraft's conversions are done by command-line engines of the **[ArtCraft](htt
 | OCRoid | OCRoid; PdfCraft draws the pages of a PDF | GPL-3.0-or-later, its models Apache-2.0; PdfCraft MIT **or** Apache-2.0 |
 | DWG to PDF | CADCraft, with one local fix ([patch](src/vendor/cadcraft-tilted-insert.patch)) and a narrow font built in | MIT **or** Apache-2.0 |
 | Image Converter | PhotoCraft | MIT **or** Apache-2.0 |
+| Vector Converter | VectorCraft | MIT **or** Apache-2.0 |
 | Audio Converter | SoundCraft; MP3 and M4A by the FilmCraft of Video Converter; OGG encoded by SwapCraft with libvorbis (BSD-3-Clause) | MIT **or** Apache-2.0 |
 | Video Converter | FilmCraft; WebM encoded by SwapCraft with rav1e (BSD-2-Clause) and libvorbis | MIT **or** Apache-2.0 |
 | E-book Converter | WordCraft for PDF and Word; VectorCraft for EPUB pages that are SVG drawings; reading EPUB and Kindle books and writing EPUB is SwapCraft's own code | MIT **or** Apache-2.0 |
@@ -110,7 +111,7 @@ SwapCraft's conversions are done by command-line engines of the **[ArtCraft](htt
 3. Press **Install** on the converters you need. Each card says what it will download before you click: the app (about 7 MB; up to 95 MB for those that carry more than one engine) plus its engine (5 to 70 MB), or only the app when your PC's ArtCraft engine is a version we have tested. Every download is checked against the release's `SHA256SUMS.txt` before it is installed. If two or more are missing, *Install all* downloads them one after the other.
 4. Drop a file on the hub.
 
-**No network where you work?** Download `swapcraft-<version>-windows.zip` instead (about 750 MB): the hub and all eleven apps with their engines in one file, nothing else to fetch.
+**No network where you work?** Download `swapcraft-<version>-windows.zip` instead (about 750 MB): the hub and all twelve apps with their engines in one file, nothing else to fetch.
 
 The programs are not code-signed yet, so Windows SmartScreen may warn on first run: choose *More info*, then *Run anyway*. Or unblock the ZIP (right click, Properties, *Unblock*) before extracting.
 
@@ -135,6 +136,7 @@ Settings and recipes are kept in `~/.config/swapcraft` (an install from before t
 | OCRoid | Scanned PDF, PNG, JPG, TIFF, BMP, WebP | TXT, or a searchable PDF (the scan stays as it is, the words go over it, invisible) |
 | DWG to PDF | DWG | PDF: sheets merged or separate, or the whole drawing on one page |
 | Image Converter | PNG, JPG, WebP, TIFF, BMP, GIF, ICO, TGA, PSD, EXR, HDR, DDS, DPX, QOI, HEIC (read only) | PNG, JPG, WebP, TIFF, BMP, GIF, ICO, TGA, PSD |
+| Vector Converter | SVG, SVGZ, AI, EPS, DXF, EMF, WMF | PDF, SVG, PNG, DXF |
 | Audio Converter | WAV, FLAC, AIFF, MP3, OGG, M4A, AAC, CAF and more | WAV, FLAC, AIFF, OGG (Vorbis); MP3 and M4A when Video Converter is installed (not Opus) |
 | Video Converter | MP4, MOV, MKV, WebM, AVI, MPEG, TS, MXF | MP4 (H.264), MOV (ProRes), WebM (AV1, slow), GIF, or only the sound as WAV, MP3, M4A, FLAC, OGG |
 | E-book Converter | EPUB, AZW3, AZW, MOBI, PRC (no DRM), TXT, HTML, Markdown, DOCX, ODT, RTF | EPUB, TXT, HTML, PDF, DOCX |
@@ -152,6 +154,7 @@ Available in English, Italiano, Español, Français and Deutsch.
 - **The engines** are separate command-line programs. An app uses the copy in its own folder first, then a regular ArtCraft installation. When you install an app, SwapCraft reuses the ArtCraft engine already on your PC only if that exact version is listed in [`src/engine-compat.json`](src/engine-compat.json), meaning we ran it against the real engine; any other version, including a newer one nobody has tried, gets our own tested copy. If ArtCraft later updates to a version we have not tested, the card says so and offers *Bundle engine*. DWG to PDF always brings its own CADCraft, because the official build still draws blocks with a tilted extrusion wrongly ([cadcraft#1158](https://github.com/storytold/cadcraft/issues/1158)).
 - **Nothing is sent anywhere.** Conversions run locally and there is no telemetry.
 - **Updates.** When the hub starts it asks `github.com/Flaeren/swapcraft` once for the latest release (one HTTPS request, no identifier, nothing about you). The *Auto-check* switch in the footer turns this off; the *Check for updates* link does it on demand. The same request reads the release's list of apps. If there is a newer hub, *UPDATE NOW* downloads its small ZIP, checks its SHA-256 against the release's `SHA256SUMS.txt`, swaps it in place of the running hub (the old one is kept as `SwapCraft.old.exe` until the next start) and restarts it; if the new file does not check out, nothing changes. The hub and the programs that come with it are replaced; the apps you installed are left alone and update from their own cards (*Install*, *Update* and *Remove* install into `apps\` next to the hub, after the same checksum check). SwapCraft never downloads anything without a click.
+- **Moving the folder.** SwapCraft is portable: move or rename its folder and the drop bar repairs the start with the computer, the shortcuts and the right-click menu by itself (same drive). With the bar off, or after a move to another drive, open SwapCraft once.
 
 ## For AI assistants (MCP)
 
@@ -172,7 +175,7 @@ Tools: `swapcraft_formats` (what converts to what), `swapcraft_convert`, `swapcr
 ## System requirements
 
 - Windows 10 or 11, 64-bit; or Linux on 64-bit x86 with glibc 2.35 or newer (Ubuntu 22.04, Linux Mint 21, Debian 12 and later) and an X11 or Wayland desktop.
-- Disk space: about 20 MB for the hub, plus what you install (an app with its own engine is 30 to 110 MB; all eleven with their engines are well over 1 GB, so install only what you need).
+- Disk space: about 20 MB for the hub, plus what you install (an app with its own engine is 30 to 110 MB; all twelve with their engines are well over 1 GB, so install only what you need).
 - No Visual C++ runtime and no Microsoft Office. An internet connection is needed only to install or update an app from the hub; the full ZIP needs none.
 
 ## Build from source

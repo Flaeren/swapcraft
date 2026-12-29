@@ -424,6 +424,31 @@ def lens(art, color):
     return [(cx, cy, r + 40), (512, 520, 360)]
 
 
+def bezier(art, color):
+    """Curves of hairlines through square anchor points, with their control handles (vector drawing)."""
+    d = ImageDraw.Draw(art, "RGBA")
+
+    def curve(p0, p1, p2, p3, n=60):
+        return [tuple((1 - t) ** 3 * p0[i] + 3 * (1 - t) ** 2 * t * p1[i] + 3 * (1 - t) * t ** 2 * p2[i] + t ** 3 * p3[i] for i in (0, 1))
+                for t in np.linspace(0, 1, n)]
+
+    a, b, c = (214, 660), (512, 390), (810, 660)
+    h1, h2, h3, h4 = (214, 470), (352, 390), (672, 390), (810, 470)
+    for k in range(7):
+        off = (k - 3) * 17
+        for seg in ((a, h1, h2, b), (b, h3, h4, c)):
+            pts = curve(*[(x, y + off) for x, y in seg])
+            ribbon(d, pts, [1.4 + (6.0 - 1.4 * abs(k - 3)) * math.sin(math.pi * i / 59) for i in range(60)], (*CREAM, int(250 - 34 * abs(k - 3))))
+    d.line([h2, h3], fill=(*CREAM, 200), width=5)
+    for h in (h2, h3):
+        glow_blob(d, *h, ((34, 40), (15, 255)))
+    for (x, y) in (a, b, c):
+        d.rectangle([x - 27, y - 27, x + 27, y + 27], fill=(*CREAM, 255))
+        d.rectangle([x - 11, y - 11, x + 11, y + 11], fill=(*color, 255))
+    star4(d, 512, 390, 92, alpha=200, width=3)
+    return [(512, 520, 400)]
+
+
 # app id -> (painter, the app's colour, a seed for the star field)
 ICONS = {
     "ebook-converter": (galaxy, (232, 176, 90)),
@@ -433,6 +458,7 @@ ICONS = {
     "slides-to-pdf": (eclipse, (255, 193, 77)),
     "pdf-tools": (binary, (255, 98, 89)),
     "image-converter": (nebula, (176, 140, 255)),
+    "vector-converter": (bezier, (143, 155, 255)),
     "audio-converter": (pulsar, (255, 122, 200)),
     "video-converter": (blackhole, (77, 200, 255)),
     "mail-converter": (relay, (255, 146, 64)),

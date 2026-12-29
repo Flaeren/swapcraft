@@ -12,7 +12,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use vf_core::engine::{self, DECKCRAFT, Engine, FILMCRAFT, GRIDCRAFT, PDFCRAFT, PHOTOCRAFT, SOUNDCRAFT, WORDCRAFT};
+use vf_core::engine::{self, DECKCRAFT, Engine, FILMCRAFT, GRIDCRAFT, PDFCRAFT, PHOTOCRAFT, SOUNDCRAFT, VECTORCRAFT, WORDCRAFT};
 use vf_core::job::{self, Spec};
 use vf_core::pdf;
 
@@ -190,6 +190,19 @@ fn smoke_film(cli: &Path, dir: &Path) -> Result<(), String> {
     Ok(())
 }
 
+fn smoke_vector(cli: &Path, dir: &Path) -> Result<(), String> {
+    let src = dir.join("Disegno di citt\u{e0}.svg");
+    fs::write(&src, br##"<svg xmlns="http://www.w3.org/2000/svg" width="80" height="40"><rect x="5" y="5" width="40" height="30" fill="#06c"/></svg>"##).map_err(|e| e.to_string())?;
+    for ext in ["pdf", "png", "dxf", "eps", "ai"] {
+        let spec = Spec { cli: cli.to_path_buf(), out_ext: ext.into(), extra_args: vec![], env: vec![] };
+        let out = job::convert_one(&spec, &src, dir).map_err(|e| format!("svg -> {ext}: {e}"))?;
+        if fs::metadata(&out).map(|m| m.len()).unwrap_or(0) == 0 {
+            return Err(format!("svg -> {ext} wrote an empty file"));
+        }
+    }
+    Ok(())
+}
+
 fn smoke_pdf(cli: &Path, dir: &Path, wordcraft: &Path) -> Result<(), String> {
     use pdf::{Export, Pass, SplitBy};
     let source = rtf_pdf(wordcraft, dir)?;
@@ -239,7 +252,7 @@ fn engine_matrix() {
     let word_for_fixture = candidates(&WORDCRAFT).into_iter().next().map(|c| c.path);
     let mut regressions = Vec::new();
     println!("\n{:<10} {:<10} {:<8} {:<8} result", "engine", "source", "version", "listed");
-    for e in [&WORDCRAFT, &GRIDCRAFT, &DECKCRAFT, &PDFCRAFT, &PHOTOCRAFT, &SOUNDCRAFT, &FILMCRAFT] {
+    for e in [&WORDCRAFT, &GRIDCRAFT, &DECKCRAFT, &PDFCRAFT, &PHOTOCRAFT, &SOUNDCRAFT, &FILMCRAFT, &VECTORCRAFT] {
         let name = e.folder.to_lowercase();
         let tested = listed.get(&name).cloned().unwrap_or_default();
         let found = candidates(e);
@@ -255,6 +268,7 @@ fn engine_matrix() {
                 "photocraft" => smoke_photo(&c.path, &dir),
                 "soundcraft" => smoke_sound(&c.path, &dir),
                 "filmcraft" => smoke_film(&c.path, &dir),
+                "vectorcraft" => smoke_vector(&c.path, &dir),
                 _ => match &word_for_fixture {
                     Some(w) => smoke_pdf(&c.path, &dir, w),
                     None => Err("skipped: no WordCraft to make the test PDF".to_owned()),

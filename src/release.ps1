@@ -33,7 +33,7 @@ Write-Host "Version ${version}: hub and apps agree, CHANGELOG has its section."
 $engines = Get-Content -Raw (Join-Path $src "engines.json") | ConvertFrom-Json
 $compat = Get-Content -Raw (Join-Path $src "engine-compat.json") | ConvertFrom-Json
 # Display names live in hub\src\catalog.rs; keep these in step with it.
-$names = @{ "word-to-pdf" = "Word to PDF"; "excel-to-pdf" = "Excel to PDF"; "slides-to-pdf" = "Slides to PDF"; "pdf-tools" = "PDF Tools"; "dwg-to-pdf" = "DWG to PDF"; "image-converter" = "Image Converter"; "audio-converter" = "Audio Converter"; "video-converter" = "Video Converter"; "ebook-converter" = "E-book Converter"; "mail-converter" = "Mail Converter"; "scan-to-text" = "OCRoid" }
+$names = @{ "word-to-pdf" = "Word to PDF"; "excel-to-pdf" = "Excel to PDF"; "slides-to-pdf" = "Slides to PDF"; "pdf-tools" = "PDF Tools"; "dwg-to-pdf" = "DWG to PDF"; "image-converter" = "Image Converter"; "vector-converter" = "Vector Converter"; "audio-converter" = "Audio Converter"; "video-converter" = "Video Converter"; "ebook-converter" = "E-book Converter"; "mail-converter" = "Mail Converter"; "scan-to-text" = "OCRoid" }
 if (Test-Path $out) { Remove-Item -LiteralPath $out -Recurse -Force }
 New-Item -ItemType Directory -Force $out | Out-Null
 

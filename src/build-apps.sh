@@ -41,7 +41,7 @@ echo "swapcraft, swapcraft-cli, swapcraft-tray (Linux), swapcraft.png"
 
 declare -A engines=(
   [word-to-pdf]=wordcraft [excel-to-pdf]=gridcraft [slides-to-pdf]=deckcraft [pdf-tools]="pdfcraft ocroid"
-  [dwg-to-pdf]=cadcraft [image-converter]=photocraft [audio-converter]=soundcraft [video-converter]=filmcraft
+  [dwg-to-pdf]=cadcraft [image-converter]=photocraft [vector-converter]=vectorcraft [audio-converter]=soundcraft [video-converter]=filmcraft
   [ebook-converter]="wordcraft vectorcraft" [mail-converter]="wordcraft mailcraft" [scan-to-text]="ocroid pdfcraft"
 )
 for dir in crates/app-*/; do

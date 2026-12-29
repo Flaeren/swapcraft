@@ -120,8 +120,9 @@ macro_rules! icon_bytes {
     };
 }
 
-const ICON_FILES: [(&str, &[u8]); 11] = icon_bytes!(
-    "dwg-to-pdf", "word-to-pdf", "excel-to-pdf", "slides-to-pdf", "pdf-tools", "image-converter", "audio-converter",
+const ICON_FILES: [(&str, &[u8]); 12] = icon_bytes!(
+    "dwg-to-pdf", "word-to-pdf", "excel-to-pdf", "slides-to-pdf", "pdf-tools", "image-converter", "vector-converter",
+    "audio-converter",
     "video-converter", "ebook-converter", "mail-converter", "scan-to-text",
 );
 

@@ -225,9 +225,8 @@ pub fn start(exe: &Path) -> Result<(), String> {
     }
     let mut cmd = std::process::Command::new(exe);
     cmd.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
-    if let Some(dir) = exe.parent() {
-        cmd.current_dir(dir);
-    }
+    // not its own folder: a program's current folder cannot be renamed or moved on Windows
+    cmd.current_dir(std::env::temp_dir());
     cmd.spawn().map(|_| ()).map_err(|e| e.to_string())
 }
 

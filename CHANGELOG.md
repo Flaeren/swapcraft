@@ -2,6 +2,17 @@
 
 All notable changes to SwapCraft (formerly voidflare) are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.11.4] - 2026-12-30
+
+### Added
+
+- **Vector Converter, a new app.** SVG, SVGZ, AI, EPS, DXF, EMF and WMF drawings become PDF, SVG, PNG (150 dpi) or DXF, from the app, the drop panel, the right-click menu and the command line. It runs on VectorCraft. A DXF keeps the drawing but not the sheet size, and its text is written as outlines in some formats; point entities of a DXF are left out.
+- **Move the SwapCraft folder and it follows.** The drop bar notices, repairs the start with the computer, the Start menu and desktop shortcuts and the right-click menu, and starts again from the new place (same drive). With the bar off, or after a move to another drive, opening SwapCraft once does the same. A second copy of SwapCraft never takes over the links of one that is still there. The drop bar no longer keeps its own folder as current folder, which on Windows kept the folder from being renamed.
+
+### Changed
+
+- Engines: WordCraft 0.22.0, MailCraft 0.19.0, VectorCraft 0.27.0.
+
 ## [0.11.3] - 2026-12-24
 
 ### Changed
