@@ -57,6 +57,9 @@ pub struct Pack {
     pub version: String,
     /// The app ZIP in the release (the exe, its icons and notices; no engine).
     pub app_asset: String,
+    /// SHA-256 of the app's program inside `app_asset`: what tells whether a copy that came with the full download
+    /// (no `pack.json`) is this release's. None in pack lists up to 0.11.4.
+    pub app_exe_sha256: Option<String>,
     pub engine: Option<EngineSpec>,
 }
 
@@ -145,7 +148,8 @@ pub fn parse_manifest(json: &str) -> Result<Manifest, String> {
                     .unwrap_or_default(),
             }),
         };
-        let pack = Pack { id: plain(p, "id")?, name: text(p, "name")?, version: text(p, "version")?, app_asset: plain(p, "app_asset")?, engine };
+        let app_exe_sha256 = p.get("app_exe_sha256").and_then(Value::as_str).filter(|h| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit())).map(str::to_ascii_lowercase);
+        let pack = Pack { id: plain(p, "id")?, name: text(p, "name")?, version: text(p, "version")?, app_asset: plain(p, "app_asset")?, app_exe_sha256, engine };
         if packs.iter().any(|q: &Pack| q.id == pack.id) {
             return Err(format!("The pack list names `{}` twice.", pack.id));
         }
@@ -228,7 +232,7 @@ fn write_state(dir: &Path, st: &Installed) -> Result<(), String> {
 
 /// Whether the release has something newer than what is installed. `sums` is the release's `SHA256SUMS.txt`.
 pub fn status(apps_dir: &Path, pack: &Pack, sums: &str) -> Status {
-    let Some(have) = installed(apps_dir, &pack.id) else { return Status::NotInstalled };
+    let Some(have) = installed(apps_dir, &pack.id) else { return bundled_status(apps_dir, pack) };
     let newer_hash = update::checksum_for(sums, &pack.app_asset).is_some_and(|h| h != have.app_sha256);
     // Our own copy of the engine moved to another version (the PC's engine is not ours to update).
     let engine_moved = match (&have.engine, &pack.engine) {
@@ -236,6 +240,22 @@ pub fn status(apps_dir: &Path, pack: &Pack, sums: &str) -> Status {
         _ => false,
     };
     if update::is_newer(&pack.version, &have.version) || newer_hash || engine_moved { Status::UpdateAvailable } else { Status::UpToDate }
+}
+
+/// An app that came with the full download has no `pack.json`, so no version to compare: its program is compared with
+/// the release's. Without that hash in the pack list, or without the program, there is nothing to say.
+fn bundled_status(apps_dir: &Path, pack: &Pack) -> Status {
+    let exe = apps_dir.join(&pack.id).join(crate::platform::exe(&pack.id));
+    match (&pack.app_exe_sha256, sha256_file(&exe)) {
+        (Some(want), Ok(have)) if *want == have => Status::UpToDate,
+        (Some(_), Ok(_)) => Status::UpdateAvailable,
+        _ => Status::NotInstalled,
+    }
+}
+
+/// Whether the copy of this app carries its own engine: the full download always does, and an update of it must too.
+pub fn carries_engine(apps_dir: &Path, pack: &Pack) -> bool {
+    pack.engine.as_ref().is_some_and(|spec| apps_dir.join(&pack.id).join(&spec.folder).join(&spec.cli).is_file())
 }
 
 // ---------------------------------------------------------------- unpacking
@@ -572,6 +592,7 @@ mod tests {
 
     fn pack() -> Pack {
         Pack {
+            app_exe_sha256: None,
             id: "word-to-pdf".into(),
             name: "Word to PDF".into(),
             version: "0.2.0".into(),
@@ -833,5 +854,27 @@ mod tests {
     fn plain_names() {
         assert!(is_plain_name("word-to-pdf") && is_plain_name("wordcraft-cli.exe") && is_plain_name("a_b.1"));
         assert!(!is_plain_name("") && !is_plain_name("..") && !is_plain_name("a/b") && !is_plain_name("a b") && !is_plain_name("é"));
+    }
+
+    #[test]
+    fn an_app_from_the_full_download_is_told_apart_by_its_program() {
+        let apps = std::env::temp_dir().join(format!("vf-bundled-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&apps);
+        let p = pack();
+        let dir = apps.join(&p.id);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join(crate::platform::exe(&p.id)), b"the 0.11.2 program").unwrap();
+        // an older pack list says nothing about the program
+        assert_eq!(status(&apps, &p, ""), Status::NotInstalled);
+        let same = sha256_file(&dir.join(crate::platform::exe(&p.id))).unwrap();
+        assert_eq!(status(&apps, &Pack { app_exe_sha256: Some(same), ..p.clone() }, ""), Status::UpToDate);
+        let other = Pack { app_exe_sha256: Some("0".repeat(64)), ..p.clone() };
+        assert_eq!(status(&apps, &other, ""), Status::UpdateAvailable);
+        assert!(!carries_engine(&apps, &other));
+        let spec = other.engine.as_ref().unwrap();
+        fs::create_dir_all(dir.join(&spec.folder)).unwrap();
+        fs::write(dir.join(&spec.folder).join(&spec.cli), b"engine").unwrap();
+        assert!(carries_engine(&apps, &other));
+        let _ = fs::remove_dir_all(&apps);
     }
 }

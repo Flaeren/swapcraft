@@ -80,6 +80,12 @@ fn every_pack_installs_from_its_own_files_and_its_engine_runs() {
         assert_eq!(packs::installed(&apps, &pack.id), Some(st));
         assert_eq!(packs::status(&apps, pack, &sums), packs::Status::UpToDate);
         assert_eq!(packs::health(&apps, pack, None), packs::Health::Ok, "{}", pack.id);
+        // the same program without its install record is what the full download holds: it must read as current
+        let record = apps.join(&pack.id).join("pack.json");
+        let kept = fs::read(&record).unwrap();
+        fs::remove_file(&record).unwrap();
+        assert_eq!(packs::status(&apps, pack, &sums), packs::Status::UpToDate, "{}: app_exe_sha256", pack.id);
+        fs::write(&record, kept).unwrap();
         if let Some(spec) = &pack.engine {
             let cli = apps.join(&pack.id).join(&spec.folder).join(&spec.cli);
             let got = engine::version_of(&cli).unwrap_or_else(|| panic!("{} did not answer --version", cli.display()));
