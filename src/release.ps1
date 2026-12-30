@@ -86,7 +86,9 @@ foreach ($appDir in (Get-ChildItem (Join-Path $portable "apps") -Directory | Sor
     $engineLeft = if ($engineName) { $engineName + "/" } else { "`0" }
     New-Zip $appZip $appDir.FullName { param($rel) (& $leftovers $rel) -or $rel.StartsWith($engineLeft) }
     Write-Host ("{0,-52} {1}" -f (Split-Path -Leaf $appZip), (Size-Mb $appZip))
-    $pack = [ordered]@{ id = $id; name = $names[$id]; version = $version; app_asset = (Split-Path -Leaf $appZip) }
+    # the program's own hash: how the hub tells an old copy from the full download, which has no install record
+    $exeSha = (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $appDir.FullName "$id.exe")).Hash.ToLower()
+    $pack = [ordered]@{ id = $id; name = $names[$id]; version = $version; app_asset = (Split-Path -Leaf $appZip); app_exe_sha256 = $exeSha }
     if (-not $pack.name) { throw "No display name for ${id}: add it to `$names" }
 
     if ($engineName) {

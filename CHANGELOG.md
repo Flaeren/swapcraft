@@ -2,6 +2,12 @@
 
 All notable changes to SwapCraft (formerly voidflare) are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.11.5] - 2026-12-30
+
+### Fixed
+
+- Apps that came with the full download never showed *Update*: they stayed at their first version while the hub moved on. The pack list now carries the hash of each app's program, and an app that differs shows *Update* (and counts in *Update all*). Its engine stays inside the app, as in the full download.
+
 ## [0.11.4] - 2026-12-30
 
 ### Added

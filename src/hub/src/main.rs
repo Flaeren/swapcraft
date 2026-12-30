@@ -163,6 +163,9 @@ struct Loaded {
     plans: HashMap<String, packs::Plan>,
     /// The version of each engine installed on this PC, by engine name.
     system: HashMap<String, Option<String>>,
+    /// The status of the apps that came with the full download, by pack id (worked out off the window's thread:
+    /// it reads each program).
+    bundled: HashMap<String, Status>,
 }
 
 enum Packs {
@@ -611,6 +614,8 @@ impl Hub {
                 self.status[i] = Some(packs::status(&self.apps_dir, pack, &l.sums));
                 let sys = pack.engine.as_ref().and_then(|e| l.system.get(&e.name)).cloned().flatten();
                 self.health[i] = packs::health(&self.apps_dir, pack, sys.as_deref());
+            } else {
+                self.status[i] = l.bundled.get(app.id).cloned();
             }
         }
     }
@@ -724,7 +729,8 @@ impl Hub {
         std::thread::spawn(move || {
             // The PC's engine is looked at now, not when the list was read: it may have changed since.
             let system = pack.engine.as_ref().and_then(packs::system_engine_version);
-            let engine = pack.engine.as_ref().map(|spec| packs::choose_engine(spec, system.as_deref()));
+            // A copy from the full download works without ArtCraft on the PC, and still does after its update.
+            let engine = pack.engine.as_ref().map(|spec| if packs::carries_engine(&apps_dir, &pack) { EngineSource::Bundled } else { packs::choose_engine(spec, system.as_deref()) });
             let progress = |stage: &str, done: u64, total: u64| {
                 let _ = tx.send(JobMsg::Progress(stage.to_owned(), done, total));
                 ctx.request_repaint();
@@ -2057,7 +2063,11 @@ fn load_packs(release: &update::Release) -> Result<Box<Loaded>, String> {
         let version = pack.engine.as_ref().map(|spec| system.entry(spec.name.clone()).or_insert_with(|| packs::system_engine_version(spec)).clone()).flatten();
         plans.insert(pack.id.clone(), packs::plan(release, pack, version.as_deref()));
     }
-    Ok(Box::new(Loaded { release: release.clone(), sums, manifest, plans, system }))
+    let apps = std::env::current_exe().ok().and_then(|e| e.parent().map(|p| p.join("apps")));
+    let bundled = apps
+        .map(|dir| manifest.packs.iter().filter(|p| packs::installed(&dir, &p.id).is_none()).map(|p| (p.id.clone(), packs::status(&dir, p, &sums))).collect())
+        .unwrap_or_default();
+    Ok(Box::new(Loaded { release: release.clone(), sums, manifest, plans, system, bundled }))
 }
 
 /// How many of the `waiting` apps may start now, with `running` already going and a limit of `at_once` (0: none).

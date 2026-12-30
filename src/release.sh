@@ -64,7 +64,9 @@ for dir in $(find "$portable/apps" -mindepth 1 -maxdepth 1 -type d | LC_ALL=C so
   [ -z "$engine" ] && [ "$(jq -r .cadcraft.app "$src/engines.json")" = "$id" ] && engine=cadcraft
   app_zip="swapcraft-app-$id-$version-$tag.zip"
   if [ -n "$engine" ]; then zip_dir "$out/$app_zip" "$dir" "$leftovers|^$engine/"; else zip_dir "$out/$app_zip" "$dir" "$leftovers"; fi
-  pack=$(jq -n --arg id "$id" --arg name "$name" --arg v "$version" --arg a "$app_zip" '{id: $id, name: $name, version: $v, app_asset: $a}')
+  # the program's own hash: how the hub tells an old copy from the full download, which has no install record
+  exe_sha=$(sha256sum "$dir/$id" | cut -d' ' -f1)
+  pack=$(jq -n --arg id "$id" --arg name "$name" --arg v "$version" --arg a "$app_zip" --arg x "$exe_sha" '{id: $id, name: $name, version: $v, app_asset: $a, app_exe_sha256: $x}')
   if [ -n "$engine" ]; then
     [ -x "$dir/$engine/$engine-cli" ] || { echo "apps/$id/$engine/$engine-cli is missing" >&2; exit 1; }
     if [ "$engine" = cadcraft ]; then ev=$(jq -r .cadcraft.tag "$src/engines.json"); else ev=$(jq -r --arg n "$engine" '.engines[] | select(.name == $n) | .tag' "$src/engines.json"); fi
